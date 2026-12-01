@@ -1,35 +1,21 @@
 # 忍者手记
 
-火影世界观下的 **AI 单人文字跑团**（PWA）。玩家创建忍者、推进剧情；系统用多智能体流水线写正文，用可调用项目工具的助手「灵希」查正史、改设置、推进回合。
+火影世界观下的 AI 文字跑团。创建一名忍者，输入你的行动，故事会根据当前存档继续。助手「灵希」可以检索正史和世界书。推进剧情或覆盖存档前，你会先看到具体改动，再决定是否执行。
 
-模型不能直接改存档。它只能检索、提议，或在白名单内做可逆小改动。删除、开局、云存档、剧情推进必须先展示精确影响，再由真实点击批准。
-
-**正式站：** https://www.qiwu.asia/  
-**源码：** https://github.com/qiwu622/naruto-rpg<br>
-**网页版本：** v3.6.3 · 安卓安装包 v3.6.0<br>
-**安卓 App：** 共用本项目页面和游戏逻辑；[开发进度与打包说明](docs/android-app.md)。
-**规模：** 约 1700 名注册用户；正史 K001–K086（385 剧情日 / 786 场景 / 2894 原子事件）；741 条规范忍术
-
-### v3.6.3 存档操作热修复
-
-修复刷新后首次保存误报“正文正在生成或存档正在切换”。打开存档库不再隐式备份全档；实际保存时仍保留并发保护与旧档备份。652 MiB、393 回合测试档已从游戏真实入口验证通过，旧存档兼容，无需重新开档。
-
-本次只更新网页，现有[安卓安装包](https://www.qiwu.asia/app/android/naruto-rpg.apk)仍为 v3.6.0，未包含本次修复。等待当前回合结束后，在原浏览器刷新并重试保存，请勿清除网站数据。完整说明见[更新日志](CHANGELOG.md)和[本次公告](docs/releases/v3.6.3-discord.md)。
-
-每次正式更新同步发布[网站公告](https://www.qiwu.asia/announcements.html)，可从登录页或游戏设置查看历史版本。公告由当前版本的发布说明生成，部署时核对版本，避免网站和安装包说明脱节。
+[在线体验](https://www.qiwu.asia/) · [Android 下载](https://www.qiwu.asia/app/android/naruto-rpg.apk) · [本地运行](#快速开始) · [版本发布](https://github.com/qiwu622/naruto-rpg/releases) · [更新日志](CHANGELOG.md)
 
 ## 系统设计要点
 
-这个仓库的核心不是聊天套皮，而是把大模型放进有边界的产品循环里。
+每回合分别处理检索、叙事和状态结算。下表列出了关键决策与实现位置。
 
 | 问题 | 做法 | 代码 |
 |------|------|------|
-| 模型会编造正史和当前存档 | 写开局、世界书或剧情前，必须先完成本轮项目检索；当前分支事实优先于预训练知识 | `js/core/lingxi/research-gate.js` |
-| 模型输出不等于系统写入 | 写工具只生成签名提案；真正执行走适配器，并重新验签、核对状态和 diff | `js/core/lingxi/action-proposal.js` |
-| 聊天里的「同意」不能当授权 | 高风险操作只接受确认界面的可信点击；少量可逆修改可自动执行 | `js/core/lingxi/approval-broker.js`、`proposal-approval-policy.js` |
-| 长对话会把密钥和私密状态送进模型 | API 密钥、NPC 私密状态和内部 Agent 记忆会从灵希上下文中剥离；会话按消息数和字符数截断 | `js/core/lingxi/lingxi-tools.js`、`lingxi-controller.js` |
-| 单次生成难以同时保证文笔和状态正确 | 先规划场景节拍和详纲，汇总建议后一次写正文，最后独立做变量与连续性结算 | `js/core/agent-pipeline.js` |
-| 长流程中途失败成本高 | 阶段缓存，失败后从断开的阶段续跑；工具结果有预算 | `js/core/agent-pipeline.js`、`tool-result-budget.js` |
+| 模型会编造正史和当前存档 | 写开局、世界书或剧情前，必须先完成本轮项目检索；当前分支事实优先于预训练知识 | [`js/core/lingxi/research-gate.js`](js/core/lingxi/research-gate.js) |
+| 模型输出不等于系统写入 | 写工具只生成签名提案；真正执行走适配器，并重新验签、核对状态和 diff | [`js/core/lingxi/action-proposal.js`](js/core/lingxi/action-proposal.js) |
+| 聊天里的「同意」不能当授权 | 高风险操作只接受确认界面的可信点击；少量可逆修改可自动执行 | [`js/core/lingxi/approval-broker.js`](js/core/lingxi/approval-broker.js)、`proposal-approval-policy.js` |
+| 长对话会把密钥和私密状态送进模型 | API 密钥、NPC 私密状态和内部 Agent 记忆会从灵希上下文中剥离；会话按消息数和字符数截断 | [`js/core/lingxi/lingxi-tools.js`](js/core/lingxi/lingxi-tools.js)、`lingxi-controller.js` |
+| 单次生成难以同时保证文笔和状态正确 | 先规划场景节拍和详纲，汇总建议后一次写正文，最后独立做变量与连续性结算 | [`js/core/agent-pipeline.js`](js/core/agent-pipeline.js) |
+| 长流程中途失败成本高 | 阶段缓存，失败后从断开的阶段续跑；工具结果有预算 | [`js/core/agent-pipeline.js`](js/core/agent-pipeline.js)、`tool-result-budget.js` |
 
 灵希写路径：
 
@@ -54,6 +40,27 @@
   → 变量、记忆、连续性账本独立结算
 ```
 
+## 快速开始
+
+1. 安装 Node.js 22+，克隆仓库并使用 `npm ci` 安装锁定依赖。
+2. 将 `.env.example` 复制为 `.env`。本地开发可保留 `AUTH_BYPASS=true`；生产环境应关闭旁路并配置 Discord OAuth 与随机 `JWT_SECRET`。
+3. 启动 Node 服务，打开 `http://localhost:3000`。
+4. 首次进入配置 AI API（支持 OpenAI 兼容接口），创建角色后开始冒险。
+
+```bash
+npm ci
+npm start
+```
+
+项目包含统一的回归测试与构建命令：
+
+```bash
+npm test
+npm run build
+```
+
+`npm test` 会验证项目时间线、忍术数据库、AI 调用策略、证据链上下文、连续性、变量更新、开局、战斗、灵希工具与审批、音乐代理、图片资产、服务端安全、部署脚本和 `public/` 同步状态。灵希界面回归可单独运行 `npm run test:lingxi-ui`。
+
 ## 特性
 
 - **灵希 Agent** — 独立于主剧情的对话；可检索项目资料，并通过安全工具执行用户可用的操作
@@ -64,6 +71,8 @@
 - **图片工作室** — OpenAI 兼容 / A1111 / ComfyUI，回合插图、人物肖像、版本图库、云同步
 - **音乐播放** — 腾讯音乐目录，本站同源代理预检音频，不可播时换源，可拖动悬浮播放器
 - **账号与存档** — Discord OAuth、JWT、云存档、PWA、手机/PC 适配
+
+v3.6.3 项目记录列出约 1700 名注册用户。该版本正史资料覆盖 385 个剧情日、786 个场景、2894 个原子事件，另含 741 条规范忍术。
 
 ## 技术架构
 
@@ -107,26 +116,12 @@ server/             # Express：Discord OAuth、JWT、云存档、AI 代理、�
 
 涉及剧情、开局或世界书时，灵希必须先检索相应正史、世界书和用户点名的存档分区。只读查询、页面导航和少量低风险可逆设置可以直接完成；剧情推进、删除、覆盖、云存档、开局初始化和外部图片生成等操作会先展示绑定当前状态的精确影响，并只接受确认界面的真实点击。API 密钥、NPC 私密状态和内部 Agent 记忆不会进入灵希上下文。
 
-## 快速开始
+## 大存档兼容案例
 
-1. 安装 Node.js 22+，克隆仓库并使用 `npm ci` 安装锁定依赖。
-2. 将 `.env.example` 复制为 `.env`。本地开发可保留 `AUTH_BYPASS=true`；生产环境应关闭旁路并配置 Discord OAuth 与随机 `JWT_SECRET`。
-3. 启动 Node 服务，打开 `http://localhost:3000`。
-4. 首次进入配置 AI API（支持 OpenAI 兼容接口），创建角色后开始冒险。
+v3.6.3 修复了刷新后首次保存被误判为正在生成的问题。打开存档库时取消隐式全量备份，实际保存仍保留并发保护和旧档备份。仓库记录的验证样本为 652 MiB、393 回合。详见[修复记录](docs/releases/v3.6.3-discord.md)。
 
-```bash
-npm install
-npm start
-```
-
-项目包含统一的回归测试与构建命令：
-
-```bash
-npm test
-npm run build
-```
-
-`npm test` 会验证项目时间线、忍术数据库、AI 调用策略、证据链上下文、连续性、变量更新、开局、战斗、灵希工具与审批、音乐代理、图片资产、服务端安全、部署脚本和 `public/` 同步状态。灵希界面回归可单独运行 `npm run test:lingxi-ui`。
+<details>
+<summary>测试站与正式站部署指南</summary>
 
 ## 测试站与正式站部署
 
@@ -202,6 +197,8 @@ node scripts/generate-version.mjs --out public/version.json
 
 部署器会排除 `.env`、云存档和运行数据库，校验部署包内容与 SHA-256，重试上传，更新静态站和共享后端，重启服务并验证线上缓存版本与当前发布版本。正式站发布前应先运行 `npm test`。
 
+</details>
+
 ## 难度等级
 
 | 等级 | 初始点数 | 经验倍率 | 敌人强度 |
@@ -211,6 +208,8 @@ node scripts/generate-version.mjs --out public/version.json
 | 中忍 | 40 | 0.85× | 1.2× |
 | 上忍 | 30 | 0.7× | 1.5× |
 | 影 | 20 | 0.5× | 2.0× |
+
+[Android 开发与打包](docs/android-app.md) · [网站公告](https://www.qiwu.asia/announcements.html)
 
 ## 技术栈
 
