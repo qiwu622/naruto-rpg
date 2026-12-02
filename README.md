@@ -4,6 +4,8 @@
 
 [在线体验](https://www.qiwu.asia/) · [Android 下载](https://www.qiwu.asia/app/android/naruto-rpg.apk) · [本地运行](#快速开始) · [版本发布](https://github.com/qiwu622/naruto-rpg/releases) · [更新日志](CHANGELOG.md)
 
+网页版需加入指定 Discord 服务器后登录。Android 测试版支持本地游玩，使用 AI 时需自行配置模型接口。
+
 ## 系统设计要点
 
 每回合分别处理检索、叙事和状态结算。下表列出了关键决策与实现位置。
