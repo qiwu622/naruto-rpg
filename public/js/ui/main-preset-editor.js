@@ -1,5 +1,6 @@
 import { eventBus } from '../core/event-bus.js';
-import { DEFAULT_MAIN_PRESET, DEFAULT_MAIN_PRESET_VERSION, PRESET_ACTIVATIONS, getMainPreset, invalidateMainPresetCache } from '../data/default-preset.js';
+import { exportFile } from '../core/file-export.js';
+import { DEFAULT_MAIN_PRESET, DEFAULT_MAIN_PRESET_VERSION, PRESET_ACTIVATIONS, STORY_STATUS_BAR_PRESET_ENTRY, getMainPreset, invalidateMainPresetCache } from '../data/default-preset.js';
 import { compileMainPresetImport, summarizeMainPresetImport } from '../data/main-preset-import.js';
 import { escHtml, escAttr } from '../utils/format.js';
 import GameModal from './modal.js';
@@ -197,6 +198,7 @@ class MainPresetEditor extends HTMLElement {
           <input class="mpe-name-input" id="mpe-preset-name" value="${this._escAttr(this._preset.name || '')}" placeholder="预设名称" />
           <button class="btn sm" id="mpe-enable-all">全开</button>
           <button class="btn sm" id="mpe-disable-all">全关</button>
+          <button class="btn sm" id="mpe-insert-status-bar" title="在当前预设中插入或定位剧情时间与状态栏规则条目">+ 状态栏</button>
           <button class="btn sm good" id="mpe-add-entry">+ 新增条目</button>
         </div>
         <div class="mpe-body" id="mpe-body">
@@ -325,13 +327,21 @@ class MainPresetEditor extends HTMLElement {
       }
     });
 
-    root.querySelector('#mpe-export')?.addEventListener('click', () => {
+    root.querySelector('#mpe-export')?.addEventListener('click', async () => {
       this._syncAll();
       const json = JSON.stringify(this._preset, null, 2);
       const blob = new Blob([json], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a'); a.href = url; a.download = `main_preset_${Date.now()}.json`; a.click();
-      URL.revokeObjectURL(url);
+      const fileName = `main_preset_${Date.now()}.json`;
+      try {
+        const result = await exportFile(blob, fileName);
+        if (result?.cancelled) {
+          eventBus.emit('ui:toast', { message: '已取消导出主预设', type: 'info' });
+        } else {
+          eventBus.emit('ui:toast', { message: `已导出主预设：${result?.fileName || fileName}`, type: 'success' });
+        }
+      } catch (err) {
+        eventBus.emit('ui:toast', { message: `导出主预设失败：${err?.message || '未知错误'}`, type: 'error' });
+      }
     });
 
     const fileInput = root.querySelector('#mpe-import-file');
@@ -369,6 +379,32 @@ class MainPresetEditor extends HTMLElement {
       this._syncAll();
       (this._preset.entries || []).forEach(e => e.enabled = false);
       this._renderPreservingView({ state: viewState });
+    });
+
+    root.querySelector('#mpe-insert-status-bar')?.addEventListener('click', () => {
+      const viewState = this._captureViewState();
+      this._syncAll();
+      if (!Array.isArray(this._preset.entries)) this._preset.entries = [];
+      let idx = this._preset.entries.findIndex(e => e?.id === STORY_STATUS_BAR_PRESET_ENTRY.id);
+      let entry;
+      if (idx >= 0) {
+        entry = this._preset.entries[idx];
+        entry.enabled = true;
+        eventBus.emit('ui:toast', { message: '已定位并启用「剧情时间与状态栏」条目', type: 'info' });
+      } else {
+        entry = { ...STORY_STATUS_BAR_PRESET_ENTRY };
+        const outputIdx = this._preset.entries.findIndex(e => e?.id === 'main_builtin_output' || e?.id === 'main_builtin_output_updater');
+        idx = outputIdx >= 0 ? outputIdx : this._preset.entries.length;
+        this._preset.entries.splice(idx, 0, entry);
+        eventBus.emit('ui:toast', { message: '已插入「剧情时间与状态栏」条目，别忘了点击保存', type: 'success' });
+      }
+      this._expandedIdx = idx;
+      this._renderPreservingView({
+        state: viewState,
+        focusEntry: entry,
+        focusSelector: '[data-field="content"]',
+        reveal: true
+      });
     });
 
     root.querySelector('#mpe-add-entry')?.addEventListener('click', () => {

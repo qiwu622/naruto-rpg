@@ -1,8 +1,26 @@
 import { projectSystemCombatPrompt } from './combat-prompt-mode.js';
 
-export const DEFAULT_MAIN_PRESET_VERSION = '20261120-writer-entry-normal-v19';
+export const DEFAULT_MAIN_PRESET_VERSION = '20261202-story-status-bar-v20';
 export const MAIN_PRESET_STORAGE_KEY = 'naruto_main_preset';
 export const MAIN_PRESET_BACKUP_PREFIX = 'naruto_main_preset_backup_';
+
+export const STORY_STATUS_BAR_PRESET_ENTRY = Object.freeze({
+  id: 'main_builtin_story_status',
+  name: '21A · 剧情时间与状态栏',
+  enabled: true,
+  role: 'system',
+  activation: 'always',
+  content: `在每回合剧情正文自然收束后（行动选项与机器标签之前），附带一个紧凑的【状态栏】区块，帮助后续回合稳定锚定时间与剧情节点：
+
+【状态栏】
+时间：<木叶年份、月日与时段，严格承接当前日期与本回合消耗时间>
+地点：<当前精确地点与场景>
+状态：<主角简明体能/伤势/查克拉概括，以及在场同行者>
+节点：<当前推进中或刚结算的剧情节点/主线目标，若无可写日常过渡>
+【状态终】
+
+要求：保持 4 行简短准确，不编造未提供的正史日期或节点，不使用 HTML/CSS 或代码块；系统会自动将该区块正则美化为状态卡片。`
+});
 
 export const PRESET_ACTIVATIONS = Object.freeze({
   always: '始终生效',
@@ -371,6 +389,7 @@ export const DEFAULT_MAIN_PRESET = {
 
 已有NPC战斗卡只输出真实增量，不重建整卡。最终正文中新实际登场的有名人物应建立 <relationship>；只写有可靠依据的字段，无法确认 combatant、history、inner_thoughts 或战斗资料时允许省略，不得因此放弃其他合法关系变化。已确认非战斗人员时写 combatant:false；已确认战斗人员时可渐进补写 combatant:true 和 {"combat_stats":{"rank":"忍阶","chakra_nature":[],"jutsu":[]}}。已提供的 combatant、combat_stats、chakra_nature、jutsu 和关系数值必须使用正确类型；禁止凭预训练知识添加招牌忍术或伪造资料。只有正文明确确认规范姓名改变时才使用 op:"rename"；昵称或不确定身份不得改名，同回合增量合并进 rename 标签。`
     },
+    { ...STORY_STATUS_BAR_PRESET_ENTRY },
     {
       id: 'main_builtin_fiction_unlock_tail', name: '23A · 落笔前的提醒', enabled: true, role: 'system', activation: 'always',
       content: `<开口之前>

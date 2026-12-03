@@ -2,6 +2,7 @@ import { KNOWLEDGE_BASE } from '../data/knowledge-base.js';
 import { importWorldbookEntries, normalizeCustomWorldbookEntry, normalizeWorldbookActivation, worldbookKeys } from '../data/worldbook/activation.js';
 import { normalizeWorldbookTitle } from '../data/worldbook/schema-v2.js';
 import { eventBus } from '../core/event-bus.js';
+import { exportFile } from '../core/file-export.js';
 import { escHtml, escAttr } from '../utils/format.js';
 import { icon } from '../utils/icons.js';
 import GameModal from './modal.js';
@@ -216,19 +217,25 @@ export class WorldbookEditor extends HTMLElement {
     if (editor) editor.scrollTop = editorScrollTop;
   }
 
-  _export() {
+  async _export() {
+    this._saveCurrentEdit({ silent: true });
     const data = JSON.stringify({
       builtinCount: this._builtin.length,
       builtinOverrides: KNOWLEDGE_BASE.getBuiltinOverrides(),
       custom: this._custom.map(e => { const { _idx, ...entry } = e; return entry; })
     }, null, 2);
     const blob = new Blob([data], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `worldbook_custom_${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    const fileName = `worldbook_custom_${new Date().toISOString().slice(0, 10)}.json`;
+    try {
+      const result = await exportFile(blob, fileName);
+      if (result?.cancelled) {
+        eventBus.emit('ui:toast', { message: '已取消导出世界书', type: 'info' });
+      } else {
+        eventBus.emit('ui:toast', { message: `已导出世界书：${result?.fileName || fileName}`, type: 'success' });
+      }
+    } catch (err) {
+      eventBus.emit('ui:toast', { message: `导出世界书失败：${err?.message || '未知错误'}`, type: 'error' });
+    }
   }
 
   _import(file) {

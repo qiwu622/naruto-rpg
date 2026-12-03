@@ -772,6 +772,121 @@
   font-style: italic;
 }
 
+/* ── 剧情时间与状态栏 (Story Status Bar · 墨印漆作) ──── */
+.story-status-bar {
+  margin: 16px 0 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--ui-surface, #12161d) 92%, var(--ui-gold, #c69c6d) 8%),
+    var(--ui-surface, #12161d)
+  );
+  border: 1px solid var(--ui-border-strong, rgba(244, 241, 234, 0.14));
+  border-left: 3px solid var(--ui-gold, #c69c6d);
+  box-shadow: 0 8px 22px -14px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  font-family: var(--font-body, 'Noto Sans SC', system-ui, sans-serif);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.story-status-bar .ssb-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  margin-bottom: 9px;
+  border-bottom: 1px dashed var(--ui-border, rgba(244, 241, 234, 0.1));
+}
+.story-status-bar--pending .ssb-head {
+  padding-bottom: 0;
+  margin-bottom: 0;
+  border-bottom: none;
+}
+.story-status-bar .ssb-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-family: var(--font-title, 'Noto Serif SC', serif);
+  letter-spacing: 1.4px;
+  color: var(--ui-gold, #c69c6d);
+  font-weight: 600;
+}
+.story-status-bar .ssb-badge::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 2px;
+  transform: rotate(45deg);
+  background: var(--ui-accent, #eb613f);
+  opacity: 0.9;
+}
+.story-status-bar .ssb-time {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ui-ink, #f0ece2);
+  background: color-mix(in srgb, var(--ui-gold, #c69c6d) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ui-gold, #c69c6d) 30%, transparent);
+  padding: 2px 9px;
+  border-radius: 999px;
+  line-height: 1.45;
+}
+.story-status-bar .ssb-pending {
+  font-size: 11px;
+  color: var(--ui-ink-muted, #9ea3ad);
+  font-style: italic;
+}
+.story-status-bar .ssb-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px 12px;
+}
+.story-status-bar .ssb-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--ui-surface-2, #181d26) 68%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ui-border, rgba(244, 241, 234, 0.08)) 85%, transparent);
+}
+.story-status-bar .ssb-item--plot {
+  grid-column: 1 / -1;
+  background: color-mix(in srgb, var(--ui-accent, #eb613f) 7%, var(--ui-surface-2, #181d26));
+  border-color: color-mix(in srgb, var(--ui-accent, #eb613f) 24%, var(--ui-border, rgba(244, 241, 234, 0.1)));
+}
+.story-status-bar .ssb-k {
+  flex: 0 0 auto;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.6px;
+  color: var(--ui-ink-muted, #9ea3ad);
+}
+.story-status-bar .ssb-item--plot .ssb-k {
+  color: var(--ui-accent, #eb613f);
+}
+.story-status-bar .ssb-item--location .ssb-k {
+  color: var(--ui-gold, #c69c6d);
+}
+.story-status-bar .ssb-v {
+  min-width: 0;
+  color: var(--ui-ink, #f0ece2);
+  word-break: break-word;
+}
+@media (max-width: 560px) {
+  .story-status-bar {
+    padding: 10px 11px;
+  }
+  .story-status-bar .ssb-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+}
+
 /* ── 全局优化 (Global Polish) ──── */
 ::selection {
   background: rgba(235, 97, 63, 0.3);

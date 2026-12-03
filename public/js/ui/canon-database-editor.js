@@ -1,6 +1,7 @@
 import { CANON_DATABASE, displayCanonTechniqueName, normalizeCanonDate } from '../data/canon-database.js';
 import { escHtml, escAttr } from '../utils/format.js';
 import { eventBus } from '../core/event-bus.js';
+import { exportFile } from '../core/file-export.js';
 import GameModal from './modal.js';
 
 const PAGE_SIZE = 40;
@@ -556,10 +557,19 @@ class CanonDatabaseEditor extends HTMLElement {
     CANON_DATABASE.clearOverrides(this._kind); this._selectedId = ''; this._draft = null; this._isNew = false; this._dirty = false; this._notify('全部本地修改已清除'); this._render();
   }
 
-  _download(payload, suffix) {
+  async _download(payload, suffix) {
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob); const link = document.createElement('a');
-    link.href = url; link.download = `naruto_${this._kind}_${suffix}_${Date.now()}.json`; link.click(); URL.revokeObjectURL(url);
+    const fileName = `naruto_${this._kind}_${suffix}_${Date.now()}.json`;
+    try {
+      const result = await exportFile(blob, fileName);
+      if (result?.cancelled) {
+        this._notify('已取消导出');
+      } else {
+        this._notify(`已导出：${result?.fileName || fileName}`);
+      }
+    } catch (err) {
+      this._notify(`导出失败：${err?.message || '未知错误'}`, 'error');
+    }
   }
 
   _export(effective) {

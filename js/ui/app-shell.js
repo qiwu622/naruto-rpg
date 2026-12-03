@@ -17,6 +17,7 @@ import { mountTurnIllustration } from './image-studio.js';
 import { mountPresetOutputSandbox } from './preset-output-sandbox.js';
 import { createShinobiDailyTrigger } from './shinobi-daily-modal.js';
 import { createTurnReceiptCard } from './turn-receipt-card.js';
+import { extractStoryStatusBlocks, restoreStoryStatusBlocks } from './story-status-bar.js';
 import { atmosphereManager } from './atmosphere-manager.js';
 import { isNativeAndroidApp, isMultiplayerEntryVisible } from '../core/runtime-platform.js';
 import {
@@ -1789,6 +1790,11 @@ class AppShell {
       return `%%%GUAXIANG_${guaxiangBlocks.length - 1}%%%`;
     });
 
+    const escFn = this._esc ? this._esc.bind(this) : escHtml;
+    const extractedStatus = extractStoryStatusBlocks(processed, { esc: escFn });
+    processed = extractedStatus.text;
+    const storyStatusBlocks = extractedStatus.blocks;
+
     let html = this._esc(processed);
     html = html.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_match, label, href) => this._renderSafeLink(label, href));
     html = html.replace(/\*\*(.+?)\*\*/g, '<strong>' + '$' + '1</strong>');
@@ -1807,6 +1813,7 @@ class AppShell {
     html = html.replace(/<p>\s*%%%GUAXIANG_(\d+)%%%\s*<\/p>/g, '%%%GUAXIANG_$1%%%');
     html = html.replace(/<br>\s*%%%GUAXIANG_(\d+)%%%\s*(?:<br>)?/g, '%%%GUAXIANG_$1%%%');
     html = html.replace(/%%%GUAXIANG_(\d+)%%%/g, (match, id) => guaxiangBlocks[id]);
+    html = restoreStoryStatusBlocks(html, storyStatusBlocks);
 
     const actionButton = (prefix, option) => {
       const cleaned = option.replace(/<\/?(?:strong|em)>/g, '');

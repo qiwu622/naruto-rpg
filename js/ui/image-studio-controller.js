@@ -507,6 +507,32 @@ export class ImageStudioUIController {
     const suffix = variant === 'content' ? 'content' : 'thumbnail';
     return `/api/image-assets/${encodeURIComponent(asset.id)}/${suffix}`;
   }
+
+  async assetBlob(asset, variant = 'content') {
+    if (!asset) return null;
+    const directBlob = variant === 'content'
+      ? (asset.blob || asset.contentBlob)
+      : (asset.thumbnailBlob || asset.blob);
+    if (typeof Blob !== 'undefined' && directBlob instanceof Blob) return directBlob;
+    try {
+      const result = await this.read({ type: 'asset-content', assetId: asset.id, variant });
+      if (typeof Blob !== 'undefined' && result instanceof Blob) return result;
+      if (typeof Blob !== 'undefined' && result?.blob instanceof Blob) return result.blob;
+    } catch (_) {
+      // Fallback to fetching the resolved media URL below.
+    }
+    const url = await this.assetUrl(asset, variant);
+    if (!url || typeof fetch !== 'function') return null;
+    try {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error(`图片读取失败 (HTTP ${response.status})`);
+      return await response.blob();
+    } finally {
+      if (url.startsWith('blob:') && globalThis.URL?.revokeObjectURL) {
+        setTimeout(() => URL.revokeObjectURL(url), 0);
+      }
+    }
+  }
 }
 
 export function createImageStudioUIController(imageStudio, overrides) {

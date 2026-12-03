@@ -19,6 +19,7 @@ import {
   TIMELINE_FILE_ACCEPT,
   decodeTimelineSaveFile
 } from '../core/timeline-file-codec.js';
+import { exportFile } from '../core/file-export.js';
 import {
   actionSubmissionUnavailableMessage,
   canSubmitProjectedAction,
@@ -93,18 +94,10 @@ function normalizeEnteredInviteCode(value) {
   return String(value ?? '').trim();
 }
 
-function saveBlob({ blob, filename }, fallbackName = 'naruto-multiplayer-export.json') {
-  if (!globalThis.URL?.createObjectURL || !globalThis.document) return false;
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename || fallbackName;
-  anchor.style.display = 'none';
-  document.body.append(anchor);
-  anchor.click();
-  anchor.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
-  return true;
+async function saveBlob({ blob, filename }, fallbackName = 'naruto-multiplayer-export.json') {
+  if (!blob) return false;
+  const result = await exportFile(blob, filename || fallbackName);
+  return result?.cancelled !== true;
 }
 
 function openingCardTemplate(seat) {
@@ -926,8 +919,8 @@ export class NarutoMultiplayerPanel extends HTMLElementBase {
     on('#download-export', 'click', () => this._run('下载个人单机分支', async () => {
       if (!this._latestExportId) throw new TypeError('请先生成个人单机分支');
       const result = await this._controller.downloadPersonalExport(this._latestExportId);
-      saveBlob(result);
-      return { filename: result.filename, contentType: result.contentType };
+      const saved = await saveBlob(result);
+      return { filename: result.filename, contentType: result.contentType, cancelled: !saved };
     }));
 
   }

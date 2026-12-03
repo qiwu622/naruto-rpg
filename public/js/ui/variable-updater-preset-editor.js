@@ -5,6 +5,8 @@ import {
   normalizeVariableUpdaterPreset,
   saveVariableUpdaterPreset
 } from '../data/variable-updater-preset.js';
+import { eventBus } from '../core/event-bus.js';
+import { exportFile } from '../core/file-export.js';
 import { escHtml, escAttr } from '../utils/format.js';
 import GameModal from './modal.js';
 
@@ -355,15 +357,20 @@ class VariableUpdaterPresetEditor extends HTMLElement {
     });
   }
 
-  _export() {
+  async _export() {
     this._sync();
     const blob = new Blob([JSON.stringify(this._preset, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `variable_updater_preset_${Date.now()}.json`;
-    link.click();
-    URL.revokeObjectURL(url);
+    const fileName = `variable_updater_preset_${Date.now()}.json`;
+    try {
+      const result = await exportFile(blob, fileName);
+      if (result?.cancelled) {
+        eventBus.emit('ui:toast', { message: '已取消导出变量预设', type: 'info' });
+      } else {
+        eventBus.emit('ui:toast', { message: `已导出变量预设：${result?.fileName || fileName}`, type: 'success' });
+      }
+    } catch (err) {
+      eventBus.emit('ui:toast', { message: `导出变量预设失败：${err?.message || '未知错误'}`, type: 'error' });
+    }
   }
 
   _importFile(file) {

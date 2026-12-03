@@ -1,4 +1,5 @@
 import { imageStudioStyles } from '../../css/components/image-studio.css.js';
+import { exportFile } from '../core/file-export.js';
 import {
   DEFAULT_IMAGE_SETTINGS,
   IMAGE_PROVIDER_IDS,
@@ -63,14 +64,28 @@ function dateLabel(value) {
   return new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).format(date);
 }
 
-function downloadJSON(value, filename) {
-  if (typeof document === 'undefined' || typeof Blob === 'undefined') return;
-  const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
+async function downloadJSON(value, filename) {
+  if (typeof Blob === 'undefined') return { cancelled: true, fileName: filename };
+  const blob = new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' });
+  return exportFile(blob, filename);
+}
+
+async function resolveAssetBlob(controller, asset) {
+  if (typeof controller?.assetBlob === 'function') {
+    const blob = await controller.assetBlob(asset, 'content');
+    if (blob) return blob;
+  }
+  const url = safeMediaUrl(await controller?.assetUrl?.(asset, 'content'));
+  if (!url) return null;
+  try {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`图片读取失败 (HTTP ${response.status})`);
+    return await response.blob();
+  } finally {
+    if (url.startsWith('blob:') && globalThis.URL?.revokeObjectURL) {
+      setTimeout(() => URL.revokeObjectURL(url), 0);
+    }
+  }
 }
 
 function resolveContainer(container) {
@@ -715,11 +730,29 @@ export class ImageStudioSettings extends ImageStudioElement {
     }));
     root?.querySelector('[data-action="worldbook-import"]')?.addEventListener('click', () => root.querySelector('[data-worldbook-file]')?.click());
     root?.querySelector('[data-worldbook-file]')?.addEventListener('change', (event) => this._importWorldbook(event.target.files?.[0]));
-    root?.querySelector('[data-action="worldbook-export-native"]')?.addEventListener('click', () => {
-      this._captureWorldbook(); downloadJSON(this._worldbook, 'naruto-image-worldbook.json');
+    root?.querySelector('[data-action="worldbook-export-native"]')?.addEventListener('click', async () => {
+      this._captureWorldbook();
+      try {
+        const res = await downloadJSON(this._worldbook, 'naruto-image-worldbook.json');
+        this._message = res?.cancelled ? '已取消导出画图世界书' : `已导出：${res?.fileName || 'naruto-image-worldbook.json'}`;
+        this._tone = res?.cancelled ? 'neutral' : 'ok';
+      } catch (err) {
+        this._message = `导出失败：${err?.message || '未知错误'}`;
+        this._tone = 'error';
+      }
+      this.render();
     });
-    root?.querySelector('[data-action="worldbook-export-st"]')?.addEventListener('click', () => {
-      this._captureWorldbook(); downloadJSON(toSillyTavernImageWorldbook(this._worldbook, { scope: this._worldbookScope }), 'naruto-image-worldbook-sillytavern.json');
+    root?.querySelector('[data-action="worldbook-export-st"]')?.addEventListener('click', async () => {
+      this._captureWorldbook();
+      try {
+        const res = await downloadJSON(toSillyTavernImageWorldbook(this._worldbook, { scope: this._worldbookScope }), 'naruto-image-worldbook-sillytavern.json');
+        this._message = res?.cancelled ? '已取消导出 SillyTavern 世界书' : `已导出：${res?.fileName || 'naruto-image-worldbook-sillytavern.json'}`;
+        this._tone = res?.cancelled ? 'neutral' : 'ok';
+      } catch (err) {
+        this._message = `导出失败：${err?.message || '未知错误'}`;
+        this._tone = 'error';
+      }
+      this.render();
     });
   }
 }
@@ -840,14 +873,10 @@ class ImageTargetElement extends ImageStudioElement {
   async _download(asset = this._selectedAsset) {
     if (!asset) return;
     try {
-      const url = safeMediaUrl(await this._controller.assetUrl(asset, 'content'));
-      if (!url) throw new Error('图片内容暂不可用');
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = asset.filename || `naruto-${assetId(asset) || 'image'}.png`;
-      link.rel = 'noopener';
-      link.click();
-      if (url.startsWith('blob:')) setTimeout(() => URL.revokeObjectURL(url), 0);
+      const blob = await resolveAssetBlob(this._controller, asset);
+      if (!blob) throw new Error('图片内容暂不可用');
+      const fileName = asset.filename || `naruto-${assetId(asset) || 'image'}.png`;
+      await exportFile(blob, fileName);
     } catch (error) {
       this._error = error?.message || '下载失败';
       this.render();
@@ -1227,14 +1256,13 @@ export class ImageGalleryModal extends ImageStudioElement {
 
   async _download(asset) {
     try {
-      const url = safeMediaUrl(await this._controller.assetUrl(asset, 'content'));
-      if (!url) throw new Error('图片内容暂不可用');
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = asset.filename || `naruto-${assetId(asset) || 'image'}.png`;
-      link.rel = 'noopener';
-      link.click();
-      if (url.startsWith('blob:')) setTimeout(() => URL.revokeObjectURL(url), 0);
+      const blob = await resolveAssetBlob(this._controller, asset);
+      if (!blob) throw new Error('图片内容暂不可用');
+      const fileName = asset.filename || `naruto-${assetId(asset) || 'image'}.png`;
+      const result = await exportFile(blob, fileName);
+      this._message = result?.cancelled ? '已取消保存图片' : `已保存图片：${result?.fileName || fileName}`;
+      this._tone = result?.cancelled ? 'neutral' : 'ok';
+      this.render();
     } catch (error) {
       this._message = error?.message || '下载失败'; this._tone = 'error'; this.render();
     }

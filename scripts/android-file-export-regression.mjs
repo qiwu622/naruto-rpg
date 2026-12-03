@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { exportFile, openAndroidDownload } from '../js/core/file-export.js';
 import { timelineSystem } from '../js/systems/timeline-system.js';
 import { eventBus } from '../js/core/event-bus.js';
@@ -55,6 +58,26 @@ try {
   await openAndroidDownload('https://www.qiwu.asia/app/android/naruto-rpg.apk');
   assert.equal(opened, 'https://www.qiwu.asia/app/android/naruto-rpg.apk');
   ok('update downloads use the native browser intent without navigating away from the game');
+
+  const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const directDownloadViolations = [];
+  const walkJs = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name === 'vendor') continue;
+        walkJs(full);
+      } else if (entry.name.endsWith('.js')) {
+        const rel = path.relative(projectRoot, full).replace(/\\/g, '/');
+        if (rel === 'js/core/file-export.js') continue;
+        const src = fs.readFileSync(full, 'utf8');
+        if (/\.download\s*=/.test(src)) directDownloadViolations.push(rel);
+      }
+    }
+  };
+  walkJs(path.join(projectRoot, 'js'));
+  assert.deepEqual(directDownloadViolations, [], `Modules must route exports through js/core/file-export.js: ${directDownloadViolations.join(', ')}`);
+  ok('all UI and multiplayer export entrypoints route through shared exportFile() instead of raw anchor.download');
 } finally {
   if (previous === undefined) delete globalThis.Capacitor; else globalThis.Capacitor = previous;
 }
