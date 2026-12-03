@@ -79,21 +79,26 @@ export function resolveAiProxyAllowFakeIpDns(env = process.env) {
 }
 
 /**
- * AI 代理明文 HTTP 上游白名单：逗号分隔的「域名[:端口]」列表，如
- *   new.fangxiaobai.store:8050,*.example.com
- * 仅白名单命中的域名允许 http:// 目标，其余上游仍强制 HTTPS。
- * 条目支持：example.com（任意端口）、example.com:8050（精确端口）、
- * *.example.com（含 apex 的任意子域，可带端口）。返回 null 表示未配置，
- * 保持旧行为：一律拒绝明文 HTTP 目标。
+ * AI 代理明文 HTTP 上游策略：
+ * - 未配置或设为 '*' 时，默认放行所有通过公网/SSRF 校验的 http:// 上游（返回 ['*']）；
+ * - 设为 'none' / 'off' / 'false' 时，一律拒绝明文 HTTP 目标（返回 null）；
+ * - 否则按逗号分隔的「域名[:端口]」白名单解析，如：
+ *     new.fangxiaobai.store:8050,*.example.com
+ *   支持 example.com（任意端口）、example.com:8050（精确端口）、*.example.com（含 apex）。
  */
 export function resolveAiProxyAllowHttpTargets(env = process.env) {
+  const raw = env.AI_PROXY_ALLOW_HTTP_TARGETS;
+  if (raw === undefined) return ['*'];
+  const trimmed = String(raw).trim();
+  if (!trimmed) return ['*'];
+  if (/^(?:none|off|false)$/i.test(trimmed)) return null;
   const entries = [...new Set(
-    String(env.AI_PROXY_ALLOW_HTTP_TARGETS ?? '')
+    trimmed
       .split(',')
       .map(item => item.trim().toLowerCase())
       .filter(Boolean)
   )];
-  return entries.length ? entries : null;
+  return entries.length ? entries : ['*'];
 }
 
 /** 应用全局配置（deepFreeze 防止运行期被意外篡改） */

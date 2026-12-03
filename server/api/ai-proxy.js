@@ -116,14 +116,16 @@ function isFakeIpAddress(address) {
 
 /**
  * 判断是否允许对指定「域名:端口」使用明文 HTTP 上游。
- * 白名单条目：example.com（任意端口）、example.com:8050（精确端口）、
- * *.example.com（含 apex 的任意子域，可带端口）。未配置白名单时一律拒绝。
+ * 白名单条目：'*'（放行所有已通过 SSRF 校验的公网地址）、example.com（任意端口）、
+ * example.com:8050（精确端口）、*.example.com（含 apex 的任意子域，可带端口）。
+ * 传入 null / 空数组时一律拒绝明文 HTTP。
  */
 function isHttpTargetAllowed(hostname, port, allowHttpTargets) {
   if (!allowHttpTargets || allowHttpTargets.length === 0) return false;
   const host = String(hostname).replace(/^\[|\]$/g, '').toLowerCase();
   const numericPort = port ? Number(port) : null;
   for (const entry of allowHttpTargets) {
+    if (entry === '*') return true;
     const wildcard = entry.startsWith('*.');
     let entryName = wildcard ? entry.slice(2) : entry;
     let entryPort = null;
@@ -196,7 +198,7 @@ async function validateTargetUrl(targetUrl, {
     return { errorStatus: 400, errorBody: { error: '无效的目标 URL' } };
   }
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-    return { errorStatus: 403, errorBody: { error: '仅允许 HTTPS 目标' } };
+    return { errorStatus: 403, errorBody: { error: '仅允许 HTTP/HTTPS 目标' } };
   }
   const hostname = parsed.hostname.replace(/^\[|\]$/g, '');
   if (/^\d+$/.test(hostname) || hostname.toLowerCase() === 'localhost' || isPrivateAddress(hostname)) {

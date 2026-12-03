@@ -248,7 +248,33 @@ try {
     });
     assert.equal(wildcard.errorStatus, undefined);
 
-    // 未配置白名单（null）→ http 一律拒绝
+    // 全量通配 '*' → 放行任意公网 HTTP 域名与公网 IP，但依然严格拦截内网/回环地址
+    const publicWildcard = await validateTargetUrl('http://any-relay.example.test:8080/v1/models', {
+      lookupImpl: publicLookup,
+      allowHttpTargets: ['*']
+    });
+    assert.equal(publicWildcard.errorStatus, undefined);
+    assert.equal(publicWildcard.url.protocol, 'http:');
+
+    const publicIpHttp = await validateTargetUrl('http://203.0.113.10:3000/v1/models', {
+      lookupImpl: publicLookup,
+      allowHttpTargets: ['*']
+    });
+    assert.equal(publicIpHttp.errorStatus, undefined);
+
+    const internalBlocked = await validateTargetUrl('http://127.0.0.1:8080/v1/models', {
+      lookupImpl: publicLookup,
+      allowHttpTargets: ['*']
+    });
+    assert.equal(internalBlocked.errorStatus, 403);
+
+    const privateDnsBlocked = await validateTargetUrl('http://rebind.example.test/v1/models', {
+      lookupImpl: async () => [{ address: '10.0.0.5', family: 4 }],
+      allowHttpTargets: ['*']
+    });
+    assert.equal(privateDnsBlocked.errorStatus, 403);
+
+    // 显式关闭（null）→ http 一律拒绝
     const noAllowlist = await validateTargetUrl('http://new.fangxiaobai.store:8050/v1/models', {
       lookupImpl: publicLookup,
       allowHttpTargets: null
@@ -264,12 +290,14 @@ try {
     assert.equal(httpsTarget.url.protocol, 'https:');
   });
 
-  await check('AI proxy plain-HTTP allowlist parses domain[:port] entries', () => {
+  await check('AI proxy plain-HTTP allowlist parses wildcard, disable and domain[:port] entries', () => {
     const resolve = serverConfigModule.resolveAiProxyAllowHttpTargets;
     assert.equal(typeof resolve, 'function');
-    assert.equal(resolve({}), null);
-    assert.equal(resolve({ AI_PROXY_ALLOW_HTTP_TARGETS: '' }), null);
-    assert.equal(resolve({ AI_PROXY_ALLOW_HTTP_TARGETS: '  , ' }), null);
+    assert.deepEqual(resolve({}), ['*']);
+    assert.deepEqual(resolve({ AI_PROXY_ALLOW_HTTP_TARGETS: '' }), ['*']);
+    assert.deepEqual(resolve({ AI_PROXY_ALLOW_HTTP_TARGETS: '  , ' }), ['*']);
+    assert.equal(resolve({ AI_PROXY_ALLOW_HTTP_TARGETS: 'none' }), null);
+    assert.equal(resolve({ AI_PROXY_ALLOW_HTTP_TARGETS: 'FALSE' }), null);
     assert.deepEqual(resolve({ AI_PROXY_ALLOW_HTTP_TARGETS: ' new.fangxiaobai.store:8050 , *.Example.COM ' }), ['new.fangxiaobai.store:8050', '*.example.com']);
     assert.deepEqual(resolve({ AI_PROXY_ALLOW_HTTP_TARGETS: 'a.com,a.com' }), ['a.com']);
   });
@@ -295,17 +323,28 @@ try {
     assert.notEqual(getProxyAgent('https:', otherConfig), httpsAgent);
   });
 
-  await check('AI proxy rejects plain-HTTP targets by default', async () => {
-    const response = await fetch(`http://127.0.0.1:${port}/api/ai-proxy`, {
+  await check('AI proxy still blocks non-HTTP(S) schemes and internal HTTP targets when public HTTP is enabled', async () => {
+    const badScheme = await fetch(`http://127.0.0.1:${port}/api/ai-proxy`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-target-url': 'http://public.example.test/v1/models'
+        'x-target-url': 'ftp://public.example.test/v1/models'
       },
       body: JSON.stringify({})
     });
-    assert.equal(response.status, 403);
-    assert.match((await response.json()).error, /HTTPS|https/i);
+    assert.equal(badScheme.status, 403);
+    assert.match((await badScheme.json()).error, /HTTP/i);
+
+    const internalHttp = await fetch(`http://127.0.0.1:${port}/api/ai-proxy`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-target-url': 'http://127.0.0.1:8080/v1/models'
+      },
+      body: JSON.stringify({})
+    });
+    assert.equal(internalHttp.status, 403);
+    assert.match((await internalHttp.json()).error, /内网/);
   });
 
   await check('AI proxy fake-IP defaults are environment-aware and explicitly overrideable', () => {
