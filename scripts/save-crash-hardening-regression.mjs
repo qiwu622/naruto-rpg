@@ -27,6 +27,7 @@ import {
   shouldThrottleCloudAutoSync
 } from '../js/core/save-health.js';
 import { validateSavePackage, SAVE_PACKAGE_SCHEMA_V2 } from '../js/core/save-library.js';
+import { openIndexedDbWithRetry, isBackingStoreOpenError, formatIndexedDbOpenError } from '../js/core/idb-transaction.js';
 import { streamParseSaveJson, checksumSaveJson } from '../js/core/save-json-stream.js';
 
 let passed = 0;
@@ -464,6 +465,53 @@ await test('Browser E2E: v2 compact deduplicated export/import, dedup, rollback,
     await browser.close();
     await new Promise(resolve => server.close(resolve));
   }
+});
+
+await test('openIndexedDbWithRetry recovers transient backing-store open errors and formats persistent failures', async () => {
+  const backingErr = Object.assign(
+    new Error('Internal error opening backing store for indexedDB.open.'),
+    { name: 'UnknownError' }
+  );
+  assert.equal(isBackingStoreOpenError(backingErr), true);
+  assert.equal(isBackingStoreOpenError(Object.assign(new Error('version mismatch'), { name: 'VersionError' })), false);
+
+  // Recovers on 3rd attempt after 2 transient UnknownError failures
+  let transientAttempts = 0;
+  const recovered = await openIndexedDbWithRetry(async () => {
+    transientAttempts += 1;
+    if (transientAttempts <= 2) throw backingErr;
+    return { ok: true, attempts: transientAttempts };
+  }, { delaysMs: [1, 1, 1] });
+  assert.equal(recovered.ok, true);
+  assert.equal(transientAttempts, 3);
+
+  // Persistent failure exhausts retries and returns Chinese recovery guidance with cause
+  let persistentAttempts = 0;
+  await assert.rejects(
+    () => openIndexedDbWithRetry(async () => {
+      persistentAttempts += 1;
+      throw backingErr;
+    }, { delaysMs: [1, 1] }),
+    (err) => {
+      assert.match(err.message, /本地存档数据库打开失败/);
+      assert.equal(err.cause, backingErr);
+      return true;
+    }
+  );
+  assert.equal(persistentAttempts, 3);
+
+  // Non-retryable error fails immediately without retry
+  let versionAttempts = 0;
+  const versionErr = Object.assign(new Error('version mismatch'), { name: 'VersionError' });
+  assert.equal(formatIndexedDbOpenError(versionErr), versionErr);
+  await assert.rejects(
+    () => openIndexedDbWithRetry(async () => {
+      versionAttempts += 1;
+      throw versionErr;
+    }, { delaysMs: [1, 1, 1] }),
+    (err) => err === versionErr
+  );
+  assert.equal(versionAttempts, 1);
 });
 
 console.log(`Save crash hardening regression passed (${passed} tests).`);

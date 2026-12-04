@@ -1,4 +1,5 @@
 import { listingTimelineNode } from './timeline-node-codec.js';
+import { openIndexedDbWithRetry } from './idb-transaction.js';
 
 export const TIMELINE_DB_NAME = 'naruto_rpg';
 export const TIMELINE_DB_VERSION = 3;
@@ -6,7 +7,7 @@ export const SUMMARY_STORE = 'timeline_summaries';
 export const ARCHIVE_STORES = ['timeline_archives', 'timeline_archive_nodes'];
 export const timelineRevision = () => ({ key: 'archive-revision', value: crypto.randomUUID() });
 
-export function openTimelineDB() {
+function openTimelineDBOnce() {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(TIMELINE_DB_NAME, TIMELINE_DB_VERSION);
     let blocked = false;
@@ -36,6 +37,10 @@ export function openTimelineDB() {
       resolve(db);
     };
   });
+}
+
+export function openTimelineDB(options) {
+  return openIndexedDbWithRetry(openTimelineDBOnce, options);
 }
 
 export function readDB(db, store, key) {

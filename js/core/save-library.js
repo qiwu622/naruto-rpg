@@ -1,4 +1,4 @@
-import { withTimelineTransaction } from './idb-transaction.js';
+import { withTimelineTransaction, openIndexedDbWithRetry } from './idb-transaction.js';
 import { decodeTimelineSaveFile, encodeTimelineSave } from './timeline-file-codec.js';
 import { exportFile, canStreamExportDirect, exportStreamFromWorker } from './file-export.js';
 import { checksumSaveJson } from './save-json-stream.js';
@@ -79,6 +79,7 @@ export async function validateSavePackage(value) {
 export const downloadSaveFile = exportFile;
 
 function storageError(error) {
+  if (String(error?.message || '').startsWith('本地存档数据库打开失败')) return error;
   return new Error(error?.name === 'QuotaExceededError'
     ? '本地空间不足，保存未完成。请先导出或清理旧档，当前进度仍保留。'
     : `本地存档操作失败：${error?.message || '浏览器存储不可用'}`, { cause: error });
@@ -97,7 +98,7 @@ export class LocalSaveLibrary {
 
   async open() {
     if (!this._opening) {
-      this._opening = new Promise((resolve, reject) => {
+      this._opening = openIndexedDbWithRetry(() => new Promise((resolve, reject) => {
         if (!this.indexedDB) return reject(new Error('此浏览器不支持本地存档库'));
         const request = this.indexedDB.open(this.name, 1);
         let blocked = false;
@@ -114,12 +115,12 @@ export class LocalSaveLibrary {
           db.onversionchange = () => { db.close(); this._forgetConnection(db); };
           resolve(db);
         };
-        request.onerror = () => reject(storageError(request.error));
+        request.onerror = () => reject(request.error);
         request.onblocked = () => {
           blocked = true;
           reject(new Error('请关闭其他游戏标签页后重试存档操作'));
         };
-      }).catch(error => { this._opening = null; throw error; });
+      })).catch(error => { this._opening = null; throw storageError(error); });
     }
     return this._opening;
   }

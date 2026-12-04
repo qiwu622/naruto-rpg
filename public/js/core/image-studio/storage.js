@@ -1,3 +1,5 @@
+import { openIndexedDbWithRetry } from '../idb-transaction.js';
+
 export const IMAGE_DB_NAME = 'naruto_rpg_images';
 export const IMAGE_DB_VERSION = 1;
 export const IMAGE_DB_STORES = Object.freeze(['jobs', 'blobs', 'asset_cache', 'outbox']);
@@ -129,7 +131,7 @@ export class IndexedDbImageStore {
 
   _db() {
     if (this.openPromise) return this.openPromise;
-    this.openPromise = new Promise((resolve, reject) => {
+    this.openPromise = openIndexedDbWithRetry(() => new Promise((resolve, reject) => {
       const request = this.indexedDB.open(this.name, IMAGE_DB_VERSION);
       request.onupgradeneeded = () => {
         const db = request.result;
@@ -144,6 +146,9 @@ export class IndexedDbImageStore {
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error || new Error('Unable to open image database'));
       request.onblocked = () => reject(new Error('Image database upgrade is blocked by another tab'));
+    })).catch(error => {
+      this.openPromise = null;
+      throw error;
     });
     return this.openPromise;
   }
