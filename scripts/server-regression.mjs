@@ -347,6 +347,37 @@ try {
     assert.match((await internalHttp.json()).error, /内网/);
   });
 
+  await check('AI proxy requestUpstream sends explicit Content-Length without chunked Transfer-Encoding', async () => {
+    const http = await import('node:http');
+    const capture = { headers: null, body: '' };
+    const upstream = http.createServer((req, res) => {
+      capture.headers = { ...req.headers };
+      req.setEncoding('utf8');
+      req.on('data', chunk => { capture.body += chunk; });
+      req.on('end', () => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true }));
+      });
+    });
+    await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+    const upstreamPort = upstream.address().port;
+    try {
+      const payload = JSON.stringify({ model: 'test', messages: [{ role: 'user', content: '木叶第650层测试' }] });
+      const res = await aiProxyModule.requestUpstream(
+        new URL(`http://relay.example.test:${upstreamPort}/v1/chat/completions`),
+        { method: 'POST', headers: { 'content-type': 'application/json' }, body: payload, proxyConfig: { aiForwardUrl: '' } },
+        [{ address: '127.0.0.1', family: 4 }]
+      );
+      res.resume();
+      assert.equal(res.statusCode, 200);
+      assert.equal(capture.headers['content-length'], String(Buffer.byteLength(payload, 'utf8')));
+      assert.equal(capture.headers['transfer-encoding'], undefined);
+      assert.equal(capture.body, payload);
+    } finally {
+      await new Promise(resolve => upstream.close(resolve));
+    }
+  });
+
   await check('AI proxy fake-IP defaults are environment-aware and explicitly overrideable', () => {
     assert.equal(typeof serverConfigModule.resolveAiProxyAllowFakeIpDns, 'function');
     const resolve = serverConfigModule.resolveAiProxyAllowFakeIpDns;

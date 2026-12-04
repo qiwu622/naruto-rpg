@@ -7,18 +7,36 @@ export const isTavernEnv = typeof globalThis !== 'undefined' && typeof globalThi
 // 浏览器版默认可使用同源代理；酒馆 iframe 没有本项目服务端，必须直连酒馆桥接 API。
 const USE_PROXY = typeof location !== 'undefined' && !isTavernEnv && !isNativeAndroidApp();
 
+function hasNonEmptyMessageContent(content) {
+  if (typeof content === 'string') return content.trim().length > 0;
+  if (Array.isArray(content)) {
+    return content.some(part => {
+      if (typeof part === 'string') return part.trim().length > 0;
+      if (part && typeof part === 'object') {
+        if (part.type === 'text' && typeof part.text === 'string') return part.text.trim().length > 0;
+        return true;
+      }
+      return false;
+    });
+  }
+  return content != null && typeof content === 'object';
+}
+
 export function normalizeOpenAIMessageOrder(messages = []) {
   const systemParts = [];
   const turns = [];
   for (const message of Array.isArray(messages) ? messages : []) {
-    if (message?.role !== 'system') {
+    if (!message || typeof message !== 'object') continue;
+    if (message.role !== 'system') {
+      const hasToolCalls = Array.isArray(message.tool_calls) && message.tool_calls.length > 0;
+      if (!hasNonEmptyMessageContent(message.content) && !hasToolCalls) continue;
       turns.push(message);
       continue;
     }
     const content = typeof message.content === 'string'
       ? message.content
       : JSON.stringify(message.content ?? '');
-    if (content) systemParts.push(content);
+    if (content.trim()) systemParts.push(content);
   }
   return systemParts.length
     ? [{ role: 'system', content: systemParts.join('\n\n') }, ...turns]
@@ -819,9 +837,12 @@ class ClaudeAdapter extends AIAdapter {
     const systemMessages = [];
     const chatMessages = [];
     for (const msg of messages) {
+      if (!msg || typeof msg !== 'object') continue;
       if (msg.role === 'system') {
-        systemMessages.push(typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content));
+        const text = typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content ?? '');
+        if (text.trim()) systemMessages.push(text);
       } else {
+        if (!hasNonEmptyMessageContent(msg.content)) continue;
         chatMessages.push(msg);
       }
     }

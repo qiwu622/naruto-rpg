@@ -76,6 +76,33 @@ try {
       assert.deepEqual(reasons, ['max_tokens']);
     }
   });
+  await test('empty or whitespace-only user/assistant messages are stripped before sending while tool_calls survive', async () => {
+    let sentBody = null;
+    globalThis.fetch = async (_url, init) => {
+      sentBody = JSON.parse(init.body);
+      return sse('ok', 'stop');
+    };
+    const client = new AIClient();
+    client.configure({ ...base, useProxy: true });
+    await client.chatStream([
+      { role: 'system', content: '   ' },
+      { role: 'system', content: '系统规则' },
+      { role: 'user', content: '上一回合' },
+      { role: 'assistant', content: '' },
+      { role: 'assistant', content: '   \n  ' },
+      { role: 'assistant', content: null, tool_calls: [{ id: 'tc1', type: 'function', function: { name: 'roll', arguments: '{}' } }] },
+      { role: 'user', content: '第651回合行动' }
+    ]);
+    assert.deepEqual(
+      sentBody.messages.map(m => ({ role: m.role, hasContent: Boolean(m.content), hasTools: Boolean(m.tool_calls) })),
+      [
+        { role: 'system', hasContent: true, hasTools: false },
+        { role: 'user', hasContent: true, hasTools: false },
+        { role: 'assistant', hasContent: false, hasTools: true },
+        { role: 'user', hasContent: true, hasTools: false }
+      ]
+    );
+  });
   await test('temporary server errors can still retry before any visible text', async () => {
     let calls = 0;
     globalThis.fetch = async () => ++calls === 1

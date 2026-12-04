@@ -246,9 +246,18 @@ export function getProxyAgent(protocol, proxyConfig = config.proxy) {
   return protocol === 'http:' ? proxyAgents.http : proxyAgents.https;
 }
 
-export function requestUpstream(url, { method, headers, body, signal }, addresses) {
-  const agent = getProxyAgent(url.protocol);
-  const requestOptions = { method, headers, signal };
+export function requestUpstream(url, { method, headers, body, signal, proxyConfig = config.proxy }, addresses) {
+  const agent = getProxyAgent(url.protocol, proxyConfig);
+  const requestHeaders = { ...(headers || {}) };
+  let payload = null;
+  if (body != null && body !== '') {
+    payload = Buffer.isBuffer(body) ? body : Buffer.from(String(body), 'utf8');
+    const hasContentLength = Object.keys(requestHeaders).some(k => k.toLowerCase() === 'content-length');
+    if (!hasContentLength) {
+      requestHeaders['Content-Length'] = String(payload.byteLength);
+    }
+  }
+  const requestOptions = { method, headers: requestHeaders, signal };
   if (agent) {
     // 走正向代理：连接与 DNS 由代理负责（目标域名已在 validateTargetUrl 校验过）。
     // 国内服务器访问被墙的 AI 上游（如 image.novelai.net）时依赖此路径。
@@ -275,8 +284,8 @@ export function requestUpstream(url, { method, headers, body, signal }, addresse
     const request = url.protocol === 'http:' ? httpRequest : httpsRequest;
     const upstreamRequest = request(url, requestOptions, resolve);
     upstreamRequest.on('error', reject);
-    if (body) upstreamRequest.write(body);
-    upstreamRequest.end();
+    if (payload) upstreamRequest.end(payload);
+    else upstreamRequest.end();
   });
 }
 
