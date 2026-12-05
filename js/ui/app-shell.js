@@ -412,85 +412,40 @@ class AppShell {
       this._settleStreamingError();
       const container = this.element?.querySelector('#chat-messages') || this.element;
       if (!container) return;
+      container.querySelector('.chat-message--pending')?.remove();
 
       const safeInput = lastUserInput ? this._escAttr(lastUserInput) : '';
       const rawErr = String(error || '');
       const hasImportedPresetDebug = code === 'IMPORTED_PRESET_OUTPUT_INCOMPLETE';
-      let errTitle, errDetail, errHint;
-
-      if (hasImportedPresetDebug) {
-        errTitle = '【导入预设输出未通过校验】';
-        errDetail = '已截获本次 AI 返回的完整原始回复；本回合未写入状态、记忆、聊天历史或时间线。';
-        errHint = '点击“复制完整 AI 回复”，或打开 F12 控制台搜索 [ImportedPresetDebug] 查看原文与适配阶段。';
-      } else if (code === 'STRICT_MAIN_OUTPUT_INCOMPLETE') {
-        const contractLabels = {
-          state_update: '变量记账确认',
-          business_update: '有效变量更新',
-          memory: '回合记忆',
-          shinobi_daily: '忍界日报'
-        };
-        const missing = [...new Set(Array.isArray(missingContracts) ? missingContracts : [])]
-          .map(item => contractLabels[item] || item)
-          .join('、');
-        errTitle = '【回合未结算】';
-        errDetail = `AI 回复缺少完整结构记录${missing ? `：${missing}` : ''}，本回合未写入状态、记忆或时间线。`;
-        errHint = draftResponse
-          ? '屏幕正文仅为未保存草稿。可点击下方按钮重新生成完整回合。'
-          : '可点击下方按钮重新生成完整回合。';
-      } else if (rawErr.includes('Failed to fetch') || rawErr.includes('NetworkError')) {
-        errTitle = '【连接中断】';
-        errDetail = '感知的查克拉连接已断开，请检查网络或 API 地址是否可达。';
-        errHint = '常见原因：API 地址填写错误、后端未启动、浏览器 CORS 限制。';
-      } else if (rawErr.includes('429') || rawErr.includes('rate')) {
-        errTitle = '【请求限流】';
-        errDetail = '短时间内请求过多，API 限流中，请稍等片刻后重试。';
-        errHint = '等待 1-2 分钟后重试，或切换到更大的模型限额。';
-      } else if (rawErr.includes('401') || rawErr.includes('403') || rawErr.includes('Auth')) {
-        errTitle = '【鉴权失败】';
-        errDetail = 'API Key 无效或已过期，请检查密钥是否正确。';
-        errHint = '前往设置面板确认 API Key，或更换有效的密钥。';
-      } else if (rawErr.includes('timeout') || rawErr.includes('超时') || rawErr.includes('AbortError')) {
-        errTitle = '【生成超时】';
-        errDetail = 'AI 响应时间过长，可能是模型负载过高或生成量过大。';
-        errHint = '可尝试：1. 缩短本回合正文目标  2. 换用更快的模型  3. 稍后重试';
-      } else if (isTruncated) {
-        errTitle = '【生成截断】';
-        errDetail = `已收到 ${partialResponse?.length || 0} 字后中断，回复不完整。`;
-        errHint = '已保存部分内容到界面，变量可能未完全更新。可继续游戏或重试。';
-      } else if (rawErr.includes('500') || rawErr.includes('502') || rawErr.includes('503')) {
-        errTitle = '【服务器异常】';
-        errDetail = 'API 服务端暂时不可用，请稍后重试。';
-        errHint = '服务端临时故障，等待几分钟后再试。';
-      } else {
-        errTitle = '【系统异常】';
-        errDetail = rawErr || '时空乱流干扰了感知...';
-        errHint = '请检查控制台日志获取更多信息。';
-      }
+      const notice = this._describeTurnError({ rawErr, code, missingContracts, draftResponse, isTruncated, partialResponse });
+      const showRaw = Boolean(rawErr) && !hasImportedPresetDebug && rawErr !== notice.detail;
+      const stepsHtml = notice.steps.length
+        ? `<ul class="turn-alert__steps">${notice.steps.map(step => `<li>${this._esc(step)}</li>`).join('')}</ul>`
+        : '';
+      const actions = [
+        hasImportedPresetDebug ? '<button class="turn-alert__btn preset-debug-copy-btn" type="button">复制完整 AI 回复</button>' : '',
+        showRaw ? '<button class="turn-alert__btn turn-alert__copy" type="button">复制报错</button>' : '',
+        safeInput ? `<button class="turn-alert__btn turn-alert__btn--primary retry-btn" type="button" data-retry="${safeInput}">${icon('refresh-cw', 13)}重新结印</button>` : ''
+      ].filter(Boolean).join('');
 
       const errDiv = document.createElement('div');
       errDiv.className = 'chat-message chat-message--system chat-message--error';
-      errDiv.innerHTML = `<div style="background:rgba(239,83,80,0.06);border:1px solid rgba(239,83,80,0.2);border-radius:10px;padding:14px 18px;margin:8px 0;max-width:85%;box-shadow:inset 0 0 20px rgba(239,83,80,0.03);">
-        <div style="color:#ef5350;font-size:13px;font-weight:700;display:flex;align-items:center;gap:6px;margin-bottom:6px;">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-          ${this._esc(errTitle)}
-        </div>
-        <div style="font-size:12px;color:#a39f98;line-height:1.6;margin-bottom:4px;">${this._esc(errDetail)}</div>
-        <div style="font-size:11px;color:rgba(163,159,152,0.5);line-height:1.5;">${this._esc(errHint)}</div>
-        ${(safeInput || hasImportedPresetDebug) ? `
-        <div style="display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-top:10px;padding-top:8px;border-top:1px dashed rgba(239,83,80,0.12);">
-          ${hasImportedPresetDebug ? `
-          <button class="preset-debug-copy-btn" type="button" style="background:rgba(235,97,63,0.12);border:1px solid rgba(235,97,63,0.35);color:#eb613f;padding:5px 14px;border-radius:5px;font-size:12px;cursor:pointer;">
-            复制完整 AI 回复
-          </button>` : ''}
-          ${safeInput ? `
-          <button class="retry-btn" data-retry="${safeInput}" style="background:rgba(239,83,80,0.12);border:1px solid rgba(239,83,80,0.35);color:#ef5350;padding:5px 14px;border-radius:5px;font-size:12px;cursor:pointer;display:flex;align-items:center;gap:6px;transition:all 0.2s;">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 2v6h-6"/><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/></svg>
-            重新结印 (重试)
-          </button>` : ''}
-        </div>` : `
-        <div style="font-size:11px;color:rgba(163,159,152,0.4);margin-top:8px;">请重新输入行动继续。</div>
-        `}
-      </div>`;
+      errDiv.innerHTML = `<section class="turn-alert" data-tone="${notice.tone}" role="alert">
+        <span class="turn-alert__seal" aria-hidden="true">${notice.tone === 'warn' ? '留<br>意' : '急<br>报'}</span>
+        <h3 class="turn-alert__title">${this._esc(notice.title)}</h3>
+        <p class="turn-alert__detail">${this._esc(notice.detail)}</p>
+        ${stepsHtml}
+        ${showRaw ? `<details class="turn-alert__raw"><summary>查看原始报错</summary><pre>${this._esc(rawErr)}</pre></details>` : ''}
+        ${actions ? `<div class="turn-alert__actions">${actions}</div>` : '<p class="turn-alert__note">请重新输入行动继续。</p>'}
+      </section>`;
+      errDiv.querySelector('.turn-alert__copy')?.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(code ? `[${code}] ${rawErr}` : rawErr);
+          this._showToast('已复制报错信息');
+        } catch {
+          this._showToast('自动复制失败，请展开“查看原始报错”手动复制');
+        }
+      });
       const retryBtn = errDiv.querySelector('.retry-btn');
       retryBtn?.addEventListener('click', () => {
         const retryText = retryBtn.dataset.retry;
@@ -875,7 +830,7 @@ class AppShell {
     // Instead, we clear the chat to prepare for the AI's response.
     const msgs = this.element.querySelector('#chat-messages');
     if (msgs) {
-      msgs.innerHTML = `<div class="chat-message chat-message--system"><div class="chat-bubble">正在结印，请稍候...</div></div>`;
+      msgs.innerHTML = `<div class="chat-message chat-message--system chat-message--pending" role="status"><div class="turn-pending"><span class="turn-pending__seal" aria-hidden="true"></span><span class="turn-pending__text">正在结印，请稍候…</span></div></div>`;
     }
   }
 
@@ -992,6 +947,59 @@ class AppShell {
     toast.textContent = text;
     (this.element ? (this.element.closest('#app') || document.body) : document.body).appendChild(toast);
     window.setTimeout(() => toast.remove(), 2600);
+  }
+
+  _describeTurnError({ rawErr = '', code = '', missingContracts = [], draftResponse = '', isTruncated = false, partialResponse = '' } = {}) {
+    const retryStep = '先点“重新结印”再试一次';
+    const switchStep = '多次失败可在设置里换一个模型或节点';
+    const reportStep = '仍不行请复制报错发给作者';
+    if (code === 'IMPORTED_PRESET_OUTPUT_INCOMPLETE') {
+      return { tone: 'error', title: '导入预设的输出未通过校验',
+        detail: '已截获本次 AI 返回的完整原始回复；本回合未写入状态、记忆、聊天历史或时间线。',
+        steps: ['点“复制完整 AI 回复”查看原文', '或打开 F12 控制台搜索 [ImportedPresetDebug] 查看适配阶段'] };
+    }
+    if (code === 'STRICT_MAIN_OUTPUT_INCOMPLETE') {
+      const contractLabels = { state_update: '变量记账确认', business_update: '有效变量更新', memory: '回合记忆', shinobi_daily: '忍界日报' };
+      const missing = [...new Set(Array.isArray(missingContracts) ? missingContracts : [])]
+        .map(item => contractLabels[item] || item).join('、');
+      return { tone: 'warn', title: '回合未结算',
+        detail: `AI 回复缺少完整结构记录${missing ? `：${missing}` : ''}，本回合未写入状态、记忆或时间线。`,
+        steps: [draftResponse ? '屏幕上的正文只是未保存的草稿' : '', '点“重新结印”生成完整回合'].filter(Boolean) };
+    }
+    if (rawErr.includes('Failed to fetch') || rawErr.includes('NetworkError')) {
+      return { tone: 'error', title: '连接中断', detail: '与模型服务的连接断开了，请求没有送达。',
+        steps: ['确认网络正常后重新结印', '检查设置里的 API 地址是否填写正确', '使用自建后端时，确认它已启动且允许跨域'] };
+    }
+    if (/context|maximum.*token|too long|超出.*上下文/i.test(rawErr)) {
+      return { tone: 'error', title: '上下文超出模型上限', detail: '本次发送的剧情与记忆超过了当前模型能接收的长度。',
+        steps: ['在设置里换用上下文更长的模型', '或调低历史回合、记忆注入的数量后重试', reportStep] };
+    }
+    if (/\b400\b/.test(rawErr) || rawErr.includes('no message content')) {
+      return { tone: 'error', title: '模型服务拒绝了这次请求', detail: '服务端认为请求内容不合法（例如内容为空或格式不被支持），本回合没有生成。',
+        steps: [retryStep, switchStep, reportStep] };
+    }
+    if (rawErr.includes('429') || /rate.?limit/i.test(rawErr)) {
+      return { tone: 'error', title: '请求太频繁', detail: '短时间内请求过多，模型服务正在限流。',
+        steps: ['等待 1–2 分钟后重新结印', '或换用额度更高的模型'] };
+    }
+    if (rawErr.includes('401') || rawErr.includes('403') || rawErr.includes('Auth')) {
+      return { tone: 'error', title: '鉴权失败', detail: 'API Key 无效、已过期，或没有访问该模型的权限。',
+        steps: ['在设置里确认 API Key 是否正确', '或更换有效的密钥与模型'] };
+    }
+    if (rawErr.includes('timeout') || rawErr.includes('超时') || rawErr.includes('AbortError')) {
+      return { tone: 'error', title: '生成超时', detail: '模型响应时间过长，可能是负载过高或本回合生成量过大。',
+        steps: ['缩短本回合正文目标', '换用更快的模型', '稍后重新结印'] };
+    }
+    if (isTruncated) {
+      return { tone: 'warn', title: '生成被截断', detail: `已收到 ${partialResponse?.length || 0} 字后中断，回复不完整。`,
+        steps: ['收到的部分内容已保留在界面上，变量可能没有完整更新', '可以继续游戏，或重新结印'] };
+    }
+    if (/\b5\d\d\b/.test(rawErr)) {
+      return { tone: 'error', title: '模型服务暂时不可用', detail: '服务端临时故障，本回合没有生成。',
+        steps: ['等几分钟后重新结印', switchStep] };
+    }
+    return { tone: 'error', title: '本回合没有生成成功', detail: rawErr ? '模型服务返回了一个未识别的错误。' : '时空乱流干扰了感知，本回合没有生成。',
+      steps: [retryStep, switchStep, reportStep] };
   }
 
   _settleStreamingError() {
@@ -1688,7 +1696,10 @@ class AppShell {
     const time = this.element.querySelector('#status-time');
     const weather = this.element.querySelector('#status-weather');
     const turn = this.element.querySelector('#status-turn');
-    if (loc) loc.textContent = stateManager.get('世界·地点') || '木叶隐村';
+    if (loc) {
+      loc.textContent = stateManager.get('世界·地点') || '木叶隐村';
+      loc.title = loc.textContent;
+    }
     if (time) {
       time.textContent = formatGameTime(stateManager.get('世界·时间')) || '';
     }

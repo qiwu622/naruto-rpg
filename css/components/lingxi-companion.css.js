@@ -379,7 +379,7 @@ export const lingXiCompanionStyles = `
   @media (max-width: 768px) {
     :host {
       right: 12px;
-      bottom: calc(var(--statusbar-h, 30px) + env(safe-area-inset-bottom, 0px) + 8px);
+      bottom: calc(var(--statusbar-h, 44px) + env(safe-area-inset-bottom, 0px) + 152px);
       width: 62px;
       height: 70px;
     }

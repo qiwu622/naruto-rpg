@@ -199,11 +199,19 @@
 .topbar-logo--app {
   gap: 8px;
   white-space: nowrap;
-  font-family: var(--font-title);
-  font-size: 14px;
-  letter-spacing: 1px;
+  font-family: var(--font-brush);
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 3px;
+  line-height: 1;
 }
-.topbar-logo--app .app-brand-mark { width: 30px; height: 30px; object-fit: contain; }
+.topbar-logo--app > span {
+  color: var(--c-kin-bright, #e6c88a);
+  background: linear-gradient(180deg, #f6e3b4 0%, #d8b56a 55%, #a87c3a 100%);
+  -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 1px 0 rgba(0,0,0,0.6)) drop-shadow(0 0 8px rgba(217,85,59,0.28));
+}
+.topbar-logo--app .app-brand-mark { width: 32px; height: 32px; object-fit: contain; filter: drop-shadow(0 0 6px rgba(217,85,59,0.35)); }
 .api-setup-title--app { display: grid; justify-items: center; gap: 14px; }
 .api-setup-title--app .app-brand-mark { width: 116px; height: 116px; object-fit: contain; }
 .app-brand-name { color: var(--text-primary); font-size: 28px; letter-spacing: 6px; }
@@ -220,15 +228,18 @@
 }
 
 .logo-image-small {
-  height: 48px;
+  height: 62px;
   width: auto;
   object-fit: contain;
   vertical-align: middle;
-  margin: -12px 0;
-  /* 在之前纯白发光的基础上，增加一点点暖黄/淡金色调 */
-  filter: grayscale(100%) sepia(50%) brightness(1.6) contrast(1.2);
+  margin: -12px -6px -12px -4px;
+  /* 保留原图金笔与朱色漩涡，提高对比，并用暗光晕托起笔画。 */
+  filter: saturate(1.25) contrast(1.18) brightness(1.12) drop-shadow(0 0 6px rgba(217,85,59,0.35));
   mix-blend-mode: screen; /* 滤除暗色部分，只保留发光的高亮结构 */
-  opacity: 0.9;
+  opacity: 1;
+}
+@media (max-width: 768px) {
+  .logo-image-small { height: 54px; margin: -10px -8px -10px -4px; }
 }
 
 .logo-image-large {
