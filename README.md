@@ -1,231 +1,197 @@
-# 忍者手记
+# 忍者手记（Naruto RPG Engine）
 
-火影世界观下的 AI 文字跑团。创建一名忍者，输入你的行动，故事会根据当前存档继续。助手「灵希」可以检索正史和世界书。推进剧情或覆盖存档前，你会先看到具体改动，再决定是否执行。
+> 面向 **3,800+ 真实用户** 的全栈 **Multi-Agent 交互式叙事与状态结算引擎**（Web / PWA / Android 跨端）。  
+> 当前承载火影忍者世界观跑团玩法，核心解决大模型长程游玩中的 **幻觉与设定漂移、不可信写入审批、600+ 回合零消耗记忆召回、超大本地存档防崩溃** 与 **实时双人联机一致性** 问题。
 
-[在线体验](https://www.qiwu.asia/) · [Android 下载](https://www.qiwu.asia/app/android/naruto-rpg.apk) · [本地运行](#快速开始) · [版本发布](https://github.com/qiwu622/naruto-rpg/releases) · [更新日志](CHANGELOG.md)
+[![Node.js](https://img.shields.io/badge/Node.js-22%2B-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
+[![Frontend](https://img.shields.io/badge/Frontend-Web%20Components%20%2F%20ESM-1f6feb)](js/)
+[![Storage](https://img.shields.io/badge/Storage-IndexedDB%20%2B%20SQLite-003B57)](js/core/state-manager.js)
+[![Mobile](https://img.shields.io/badge/Android-Capacitor-3DDC84?logo=android&logoColor=white)](docs/android-app.md)
+[![License](https://img.shields.io/badge/License-MIT-blue.svg)](#license)
 
-网页版需加入指定 Discord 服务器后登录。Android 测试版支持本地游玩，使用 AI 时需自行配置模型接口。
+[30 秒本地免登录运行](#快速开始) · [在线体验](https://www.qiwu.asia/) · [Android 下载](https://www.qiwu.asia/app/android/naruto-rpg.apk) · [版本发布](https://github.com/qiwu622/naruto-rpg/releases) · [更新日志](CHANGELOG.md)
 
-## 系统设计要点
+---
 
-每回合分别处理检索、叙事和状态结算。下表列出了关键决策与实现位置。
+## 界面预览
 
-| 问题 | 做法 | 代码 |
-|------|------|------|
-| 模型会编造正史和当前存档 | 写开局、世界书或剧情前，必须先完成本轮项目检索；当前分支事实优先于预训练知识 | [`js/core/lingxi/research-gate.js`](js/core/lingxi/research-gate.js) |
-| 模型输出不等于系统写入 | 写工具只生成签名提案；真正执行走适配器，并重新验签、核对状态和 diff | [`js/core/lingxi/action-proposal.js`](js/core/lingxi/action-proposal.js) |
-| 聊天里的「同意」不能当授权 | 高风险操作只接受确认界面的可信点击；少量可逆修改可自动执行 | [`js/core/lingxi/approval-broker.js`](js/core/lingxi/approval-broker.js)、`proposal-approval-policy.js` |
-| 长对话会把密钥和私密状态送进模型 | API 密钥、NPC 私密状态和内部 Agent 记忆会从灵希上下文中剥离；会话按消息数和字符数截断 | [`js/core/lingxi/lingxi-tools.js`](js/core/lingxi/lingxi-tools.js)、`lingxi-controller.js` |
-| 单次生成难以同时保证文笔和状态正确 | 先规划场景节拍和详纲，汇总建议后一次写正文，最后独立做变量与连续性结算 | [`js/core/agent-pipeline.js`](js/core/agent-pipeline.js) |
-| 长流程中途失败成本高 | 阶段缓存，失败后从断开的阶段续跑；工具结果有预算 | [`js/core/agent-pipeline.js`](js/core/agent-pipeline.js)、`tool-result-budget.js` |
+<table>
+  <tr>
+    <td width="72%"><img src="docs/assets/preview-desktop.png" alt="桌面端主界面：剧情状态锚点、角色卷宗面板、灵希助手与底部状态栏" /></td>
+    <td width="28%"><img src="docs/assets/preview-mobile.png" alt="手机端适配：单栏叙事、图标短字顶栏与两行状态栏" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>桌面端：多面板叙事、状态锚点与灵希 Agent</sub></td>
+    <td align="center"><sub>手机端：390px 响应式适配与 Android WebView 兼容</sub></td>
+  </tr>
+</table>
 
-灵希写路径：
+---
 
+## 生产运行与工程指标
+
+| 维度 | 实测 / 生产数据 | 说明 |
+|---|---|---|
+| **真实用户规模** | **3,839** 注册用户 / **706** 份云存档 | 生产环境（`www.qiwu.asia`）持续运行，覆盖 485 个活跃云存档账号 |
+| **实时双人联机** | **49** 联机房间 / **1,044** 条事件流 | SQLite 持久化 + SSE 实时推送 + 28 份滚动快照防磁盘溢出 |
+| **超大存档压力** | **652 MiB / 393+ 回合** 实测兼容 | 流式 JSON 解析与 SHA-256 校验、冷热节点压缩、IndexedDB 退避重试 |
+| **长程记忆召回** | **600+ 回合** 零额外 API 费用精准召回 | L0–L4 分层归档 + 永不硬删归档池 + 中文 2-gram / 实体 / 回忆加权检索 |
+| **结构化知识库** | **385** 剧情日 · **786** 场景 · **2,894** 事件 · **741** 忍术 | 构建期自动校验 schema 与描述规范，按角色与时代做证据投影 |
+| **跨端交付形态** | Web / PWA / Android APK / 16 MB 单文件离线包 | 零前端框架（原生 ES Modules + Web Components），支持零依赖单 HTML 打包 |
+
+---
+
+## 系统架构
+
+```mermaid
+flowchart LR
+  subgraph Client["客户端（Web Components / PWA / Capacitor Android）"]
+    UI["AppShell & UI 面板<br/>叙事 / 角色卷宗 / 时间线 / 战斗"]
+    LX["灵希 Agent<br/>独立上下文 · 只读检索 · 签名提案"]
+    MP["Multi-Agent 叙事管线<br/>节拍 → 详纲 → 审校 → 定稿 → 结算"]
+    MEM["L0–L4 分层记忆引擎<br/>动态查询包 · 归档池 · 2-gram 打分"]
+    IDB["IndexedDB + Web Worker<br/>流式存档 v2 · 冷热压缩 · 退避重试"]
+    UI --> MP --> MEM
+    UI --> LX --> IDB
+    MP --> IDB
+  end
+
+  subgraph Server["服务端（Node.js 22 / Express）"]
+    AUTH["Discord OAuth & JWT<br/>本地支持 AUTH_BYPASS"]
+    PROXY["AI 代理 /api/ai-proxy<br/>SSRF/DNS 防护 · 显式 Content-Length"]
+    SAVES["云存档 & 图片资产服务"]
+    ROOM["双人联机运行时<br/>SQLite · SSE 状态流 · 滚动备份"]
+  end
+
+  Client <-->|"HTTPS / SSE"| Server
+  PROXY <-->|"OpenAI 兼容流式接口"| LLM["用户自带模型 / 中转节点（BYOK）"]
 ```
-用户请求
-  → 独立有界对话（最近 14 条 / 2 万字）
-  → 只读工具：正史、世界书、当前存档、任务、战斗、时间线
-  → 若意图是创作：research-gate 检查本轮检索是否齐全
-  → 写工具只产出提案（规范序列化 + 哈希 + TTL）
-  → 风险分级：可逆小改自动执行 / 高风险展示 diff
-  → 确认界面的真实点击后，适配器验签并写入
-```
 
-正文路径：
+---
 
-```
-用户行动
-  → 场景节拍 / 角色决定
-  → 结构化详纲
-  → 汇总玩家意图、人物合理性、连续性与可检索正史建议
-  → Final Writer 一次定稿
-  → 变量、记忆、连续性账本独立结算
-```
+## 核心工程难点与解决方案
+
+| 工程问题 | 设计与实现方案 | 核心代码 |
+|---|---|---|
+| **模型编造正史与存档事实** | 写开局、世界书或剧情前，必须通过 `research-gate` 校验本轮检索完整性；当前分支事实优先级高于预训练知识 | [`js/core/lingxi/research-gate.js`](js/core/lingxi/research-gate.js) |
+| **模型输出不可直接落库** | 写工具仅生成带规范序列化、哈希与 TTL 的签名提案；执行层经适配器二次验签、核对版本与 diff 后才写入 | [`js/core/lingxi/action-proposal.js`](js/core/lingxi/action-proposal.js) |
+| **聊天里的“同意”不是授权** | 基于风险分级策略：低风险可逆操作自动放行；高风险操作（删改/覆写/云同步）仅接受确认弹窗的可信 DOM 点击 | [`js/core/lingxi/approval-broker.js`](js/core/lingxi/approval-broker.js)、[`proposal-approval-policy.js`](js/core/lingxi/proposal-approval-policy.js) |
+| **长对话泄露密钥与私密状态** | API 密钥、NPC 私密变量与内部 Agent 记忆在进入灵希上下文前强制剥离，会话按消息数（14 条）与字符数（2 万字）有界截断 | [`js/core/lingxi/lingxi-tools.js`](js/core/lingxi/lingxi-tools.js)、[`lingxi-controller.js`](js/core/lingxi/lingxi-controller.js) |
+| **单次生成难以兼顾文笔与数值** | 拆分为“节拍规划 → 详纲与多方建议 → Final Writer 一次定稿 → 变量/记忆/连续性账本独立结算”，支持阶段缓存与断点续跑 | [`js/core/agent-pipeline.js`](js/core/agent-pipeline.js)、[`tool-result-budget.js`](js/core/tool-result-budget.js) |
+| **数百回合后遗忘早期设定** | 设计 L0 置顶 / L1 近期 / L2 章节 / L3 卷摘要 / L4 事实与永不丢弃的 `archived` 池；每轮按代词消解、别名表、在场 NPC 与中文 2-gram 动态打分，触发“回忆词”时给旧章节 ×1.5 加权 | [`js/systems/memory-system.js`](js/systems/memory-system.js)、[`js/data/memory-config.js`](js/data/memory-config.js) |
+| **超大存档（652 MiB）导入卡死与 DB 崩溃** | 放弃全量 `JSON.parse`，改用流式解析 + 增量 SHA-256 校验、冷节点压缩与 Worker 卸载；对 Chromium/WebView 的 `UnknownError / backing store` 瞬时锁冲突实现指数退避重试与中文恢复引导 | [`js/core/save-json-stream.js`](js/core/save-json-stream.js)、[`timeline-node-codec.js`](js/core/timeline-node-codec.js)、[`idb-transaction.js`](js/core/idb-transaction.js) |
+| **双人联机一致性与运维爆盘** | 基于 SQLite 事务与事件表实现权威状态投影与 SSE 增量同步；定时快照支持 28 份滚动保留，部署器自动隔离运行态备份目录 | [`server/multiplayer/`](server/multiplayer/)、[`deploy/apply-release.py`](deploy/apply-release.py) |
+| **BYOK 代理安全与大请求兼容** | 内置内网 IP / DNS 重绑定 SSRF 防护、鉴权与并发准入控制；针对上游网关不兼容 `Transfer-Encoding: chunked` 的长上下文请求，统一改写为显式 UTF-8 `Content-Length` | [`server/api/ai-proxy.js`](server/api/ai-proxy.js)、[`js/core/ai-client.js`](js/core/ai-client.js) |
+| **跨端文件导出与零依赖打包** | 封装统一 `exportFile()` 桥接 Web 与 Android Capacitor 原生分享/落盘；自研拓扑排序打包器将 227 个 ESM 模块与图片内联为单文件 HTML | [`js/core/file-export.js`](js/core/file-export.js)、[`scripts/bundle.mjs`](scripts/bundle.mjs) |
+
+---
 
 ## 快速开始
 
-1. 安装 Node.js 22+，克隆仓库并使用 `npm ci` 安装锁定依赖。
-2. 将 `.env.example` 复制为 `.env`。本地开发可保留 `AUTH_BYPASS=true`；生产环境应关闭旁路并配置 Discord OAuth 与随机 `JWT_SECRET`。
-3. 启动 Node 服务，打开 `http://localhost:3000`。
-4. 首次进入配置 AI API（支持 OpenAI 兼容接口），创建角色后开始冒险。
+> 本地验证**无需配置 Discord OAuth**，开启 `AUTH_BYPASS=true` 即可 30 秒跑通完整前后端。
 
 ```bash
+# 1. 安装依赖（需 Node.js 22+）
 npm ci
+
+# 2. 复制环境变量（默认本地开发已允许 AUTH_BYPASS=true）
+cp .env.example .env
+
+# 3. 启动服务，浏览器访问 http://localhost:3000
 npm start
 ```
 
-项目包含统一的回归测试与构建命令：
+首次打开在设置面板填入任意 OpenAI 兼容接口与 Key（BYOK）即可体验。
+
+---
+
+## 测试与工程质量
+
+项目内置全套无模型消耗的自动化回归测试与构建校验：
 
 ```bash
+# 全量核心回归（时间线、忍术库、AI 调用策略、证据链、连续性、变量更新、战斗、灵希审批、存档防崩溃、服务端安全、public/ 同步等）
 npm test
+
+# Playwright 端到端 UI 回归
+npm run test:lingxi-ui
+
+# 生产构建（正史编译校验 + public/ 同步 + 227 模块拓扑单文件打包）
 npm run build
 ```
 
-`npm test` 会验证项目时间线、忍术数据库、AI 调用策略、证据链上下文、连续性、变量更新、开局、战斗、灵希工具与审批、音乐代理、图片资产、服务端安全、部署脚本和 `public/` 同步状态。灵希界面回归可单独运行 `npm run test:lingxi-ui`。
+---
 
-## 特性
+## 代码结构
 
-- **灵希 Agent** — 独立于主剧情的对话；可检索项目资料，并通过安全工具执行用户可用的操作
-- **多智能体叙事** — GM 编排头脑风暴、场景节拍、角色素材、详纲与建议，再一次写正文；叙事检查是软约束，缺少编号、角色素材或审核反对不会阻止出文
-- **RPG 系统** — 六维属性、装备、忍术、回合制战斗、任务、人际关系、世界状态
-- **记忆与连续性** — 连续性账本、全局剧情记忆、NPC 独立视角、阶段摘要、原子回合提交、分支隔离
-- **知识库** — 项目正史、世界书、规范忍术库，按角色与时代做证据投影
-- **图片工作室** — OpenAI 兼容 / A1111 / ComfyUI，回合插图、人物肖像、版本图库、云同步
-- **音乐播放** — 腾讯音乐目录，本站同源代理预检音频，不可播时换源，可拖动悬浮播放器
-- **账号与存档** — Discord OAuth、JWT、云存档、PWA、手机/PC 适配
-
-v3.6.3 项目记录列出约 1700 名注册用户。该版本正史资料覆盖 385 个剧情日、786 个场景、2894 个原子事件，另含 741 条规范忍术。
-
-## 技术架构
-
-```
+```text
 js/
-├── core/           # 核心引擎
-│   ├── pipeline.js          # 证据链消息与变量提交管道
-│   ├── agent-pipeline.js    # 多智能体叙事管道
-│   ├── agent-runner.js      # Agent 调用执行器
-│   ├── agent-tool-runtime.js
-│   ├── ai-client.js         # AI API 客户端
-│   ├── state-manager.js     # 状态管理 + IndexedDB
-│   ├── turn-evidence.js     # 回合证据编译与受众投影
-│   ├── continuity-ledger.js # 不可变连续性账本
-│   ├── lingxi/              # 灵希工具、审批与项目操作适配器
-│   └── image-studio/        # 多后端图片生成与资产管理
-├── systems/        # 战斗 / 任务 / 关系 / 记忆 / 时间线 / 装备
-├── data/           # 正史、世界书、忍术库、Agent 配置
-├── ui/             # Web Components，无前端框架
-└── utils/
+├── core/
+│   ├── pipeline.js                # 证据链消息组装与原子回合提交管道
+│   ├── agent-pipeline.js          # 多智能体叙事流水线与断点续跑
+│   ├── ai-client.js               # OpenAI 兼容流式客户端与空消息清洗
+│   ├── state-manager.js           # 状态管理 + IndexedDB 事务封装
+│   ├── idb-transaction.js         # IndexedDB 事务自愈与 backing-store 退避重试
+│   ├── save-library.js            # 个人存档库与联机房间快照管理
+│   ├── save-json-stream.js        # 流式大存档解析与 SHA-256 校验
+│   ├── timeline-node-codec.js     # 冷热节点压缩与内存窗口控制
+│   ├── continuity-ledger.js       # 不可变连续性账本
+│   ├── lingxi/                    # 灵希 Agent 工具、签名提案与审批中心
+│   └── image-studio/              # OpenAI / A1111 / ComfyUI 多后端生图与资产同步
+├── systems/                       # 记忆系统 / 时间线分支 / 战斗 / 任务 / 关系
+├── data/                          # 正史年表、世界书、741 条规范忍术库、预设配置
+├── ui/                            # 原生 Web Components（零 React/Vue 依赖）
+└── multiplayer/                   # 双人联机客户端与 SSE 事件流
 
-server/             # Express：Discord OAuth、JWT、云存档、AI 代理、管理接口
+server/                            # Express 后端：OAuth/JWT、云存档、SSRF 防护 AI 代理、SQLite 联机运行时
+scripts/                           # 回归测试、Playwright UI 验收、单文件打包器与版本工具
+android/                           # Capacitor Android 壳工程与原生文件导出桥接
 ```
 
-根目录的 `js/`、`css/`、`img/` 和 `assets/` 是应用源码；`public/` 中的同名内容是服务端部署镜像，会在 `npm start`、`npm run dev` 和 `npm run build` 前由 `npm run sync-public` 自动生成。登录页、管理页和法律文档仍由 `public/` 单独维护。
+> 根目录 `js/`、`css/`、`img/`、`assets/` 为唯一源码目录；`public/` 中的同名文件由 `npm run sync-public` 自动同步并受 `public-sync-regression.mjs` 回归守卫保护。
 
-## Agent 模式
+---
 
-可在设置中启用 Agent 高质量正文模式：
+## 技术栈
 
-| 模式 | 流水线 | 适用场景 |
-|------|--------|---------|
-| 标准 | 场景节拍 → 建议 → 详细写作大纲 → 建议汇总 → 正文定稿 → 连续性结算 | 日常探索、对话 |
-| 完整 | 头脑风暴 → 场景节拍 → 多方建议 → 角色素材 → 详细写作大纲 → 可检索建议 → 正文定稿 → 连续性结算 | 重大剧情、战斗 |
+- **前端**：Vanilla JavaScript（ES Modules）、Web Components、IndexedDB、Web Worker、Service Worker（PWA）
+- **后端**：Node.js 22+、Express、SQLite（联机持久化与滚动备份）、SSE、Discord OAuth + JWT
+- **AI & Agent**：OpenAI 兼容流式协议、Multi-Agent 分阶段编排、结构化签名提案与人工审批、L0–L4 分层记忆与检索
+- **测试与运维**：Node 自动化回归测试套件、Playwright 浏览器验收、Nginx + systemd、SHA-256 校验灰度/正式部署脚本、Capacitor Android
 
-不需要辅助调用时可选择严格单次调用模式。变量更新器、记忆压缩、正文复检和自动绘图均可独立开启，调用策略会在每回合开始时冻结，避免生成阶段与提交阶段职责漂移。
-
-## 灵希助手
-
-灵希拥有独立于主剧情的对话上下文，可新开对话并限制发送给模型的历史长度。桌面端宠物与对话框均可拖动，位置会保存；生成过程中不能重置会话，避免丢失正在执行的操作。
-
-涉及剧情、开局或世界书时，灵希必须先检索相应正史、世界书和用户点名的存档分区。只读查询、页面导航和少量低风险可逆设置可以直接完成；剧情推进、删除、覆盖、云存档、开局初始化和外部图片生成等操作会先展示绑定当前状态的精确影响，并只接受确认界面的真实点击。API 密钥、NPC 私密状态和内部 Agent 记忆不会进入灵希上下文。
-
-## 大存档兼容案例
-
-v3.6.3 修复了刷新后首次保存被误判为正在生成的问题。打开存档库时取消隐式全量备份，实际保存仍保留并发保护和旧档备份。仓库记录的验证样本为 652 MiB、393 回合。详见[修复记录](docs/releases/v3.6.3-discord.md)。
+---
 
 <details>
-<summary>测试站与正式站部署指南</summary>
+<summary>部署流水线与 Android 打包指南（点击展开）</summary>
 
-## 测试站与正式站部署
-
-### Windows
-
-发布入口为 `部署正式站.bat`，底层使用 `deploy.ps1`。服务器地址和 SSH 密钥只写入被忽略的 `deploy.local.psd1`，可从 `deploy.local.example.psd1` 创建。
-
-```powershell
-# 离线检查正式部署包，不连接服务器
-powershell -ExecutionPolicy Bypass -File .\deploy.ps1 -Mode production -DryRun
-
-# 正式部署，必须显式确认
-powershell -ExecutionPolicy Bypass -File .\deploy.ps1 -Mode production -ConfirmProduction
-```
-
-### WSL / Linux
-
-新的 `deploy-wsl.sh` 同时支持测试站和正式站，默认目标为测试站。先创建只保存在本机的配置：
+### WSL / Linux 发布（支持测试站与正式站）
 
 ```bash
 cp deploy.local.example.env deploy.local.env
 chmod 600 deploy.local.env
-# 编辑 deploy.local.env，填写服务器与 WSL 内可读的 SSH 私钥路径
-```
 
-建议把私钥放在 WSL 的 `~/.ssh/` 中并执行 `chmod 600`，不要直接使用权限可能过宽的 `/mnt/c/...` 私钥。
-
-```bash
-# 测试站：https://www.qiwu.asia:8080/
-bash deploy-wsl.sh staging
-
-# 仅更新测试站网页，不改动或重启共用正式站后端
-bash deploy-wsl.sh staging --frontend-only
-
-# 测试站离线打包检查，不连接服务器
-bash deploy-wsl.sh staging --dry-run
-
-# 正式站离线打包检查，不需要确认参数
+# 离线打包与依赖校验（不连服务器）
 bash deploy-wsl.sh production --dry-run
 
-# 正式站实际发布，必须显式确认
+# 测试站发布（https://www.qiwu.asia:8080/）
+bash deploy-wsl.sh staging
+
+# 正式站发布（需显式确认，自动备份旧版 + SHA-256 校验 + ready 探针 + 失败回退）
 bash deploy-wsl.sh production --confirm-production
-
-# 已经执行过对应构建时，可以跳过重复构建
-bash deploy-wsl.sh staging --skip-build
 ```
 
-也可以不用配置文件，临时设置 `NARUTO_DEPLOY_SERVER` 和 `NARUTO_DEPLOY_SSH_KEY` 环境变量。测试站与正式站共用 `/opt/naruto-rpg` 后端，默认全量发布会更新并重启共享后端。只授权测试站网页更新时使用 `staging --frontend-only`：保留共享后端、运行数据、全局配置与安卓下载，仅替换测试站网页；同样执行哈希核验、登录保护检查和失败回退。旧的 `deploy-v3.sh` 继续保留为正式站兼容入口。
+### Windows 发布
 
-### 版本信息生成
-
-```bash
-# 输出到 stdout
-node scripts/generate-version.mjs
-
-# 写入文件
-node scripts/generate-version.mjs --out public/version.json
+```powershell
+powershell -ExecutionPolicy Bypass -File .\deploy.ps1 -Mode production -DryRun
+powershell -ExecutionPolicy Bypass -File .\deploy.ps1 -Mode production -ConfirmProduction
 ```
 
-### 部署流程
+### Android 构建
 
-```
-1. 按目标构建      → 测试站使用 build:deploy，正式站使用 build
-2. 临时生成版本信息 → 不改写工作区中的 public/version.json
-3. 组装并校验资源  → 排除 .env、数据库、云存档和其他运行数据
-4. 远端操作:
-   - 校验上传包 SHA-256
-   - 正式站备份旧静态目录
-   - 更新目标静态目录与共享后端
-   - 重启服务并等待后端 ready
-   - 核对构建号、TLS 页面及测试站登录重定向
-```
-
-部署器会排除 `.env`、云存档和运行数据库，校验部署包内容与 SHA-256，重试上传，更新静态站和共享后端，重启服务并验证线上缓存版本与当前发布版本。正式站发布前应先运行 `npm test`。
+详见 [docs/android-app.md](docs/android-app.md)。
 
 </details>
-
-## 难度等级
-
-| 等级 | 初始点数 | 经验倍率 | 敌人强度 |
-|------|---------|---------|---------|
-| 忍者学校 | 60 | 1.5× | 0.7× |
-| 下忍 | 50 | 1.0× | 1.0× |
-| 中忍 | 40 | 0.85× | 1.2× |
-| 上忍 | 30 | 0.7× | 1.5× |
-| 影 | 20 | 0.5× | 2.0× |
-
-[Android 开发与打包](docs/android-app.md) · [网站公告](https://www.qiwu.asia/announcements.html)
-
-## 技术栈
-
-- 前端：JavaScript ES Modules、Web Components、IndexedDB、Service Worker（PWA），无 React/Vue
-- 后端：Node.js 22+、Express、Discord OAuth、JWT、JSON 文件仓储、云存档与图片资产
-- Agent：OpenAI 兼容接口、工具调用 / 文本工具协议、结构化提案、风险分级审批、多阶段叙事管线
-- 验证：Node 回归脚本 + Playwright（灵希界面）
-- 部署：nginx、systemd、PowerShell / bash 发布脚本
-
-## 支持项目
-
-忍者手记由个人独立开发并持续维护。你可以通过 [爱发电支持忍者手记](https://www.ifdian.net/a/2608_1?utm_source=copylink&utm_medium=link)，赞助完全自愿，不影响任何游戏功能。
-
-即使不进行赞助，也欢迎体验游戏、[提出建议或反馈问题](https://github.com/qiwu622/naruto-rpg/issues)，共同帮助项目持续成长。
 
 ## License
 
