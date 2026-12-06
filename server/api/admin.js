@@ -1,8 +1,42 @@
 import { Router } from 'express';
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { getAllUsers, banUser, unbanUser, getLoginLog, getDailyActivity, getTotalSaveCount } from '../db/index.js';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { getAllUsers, banUser, unbanUser, getLoginLog, getDailyActivity, getTotalSaveCount, getDataDir } from '../db/index.js';
 import { summarizeAccountActivity } from '../db/activity-log-repository.js';
 import { asyncRoute } from '../middleware/async-route.js';
+
+async function collectSystemHealth(dataDir) {
+  const mem = process.memoryUsage();
+  const health = {
+    nodeVersion: process.version,
+    uptimeSec: Math.round(process.uptime()),
+    memoryRssMb: Math.round(mem.rss / 1048576),
+    heapUsedMb: Math.round(mem.heapUsed / 1048576),
+    diskFreeBytes: null,
+    diskTotalBytes: null,
+    diskUsedPct: null,
+    diskLevel: 'unknown',
+    multiplayerBackupsCount: null
+  };
+  try {
+    const st = await fs.statfs(dataDir);
+    const total = Number(st.blocks) * Number(st.bsize);
+    const free = Number(st.bavail) * Number(st.bsize);
+    if (Number.isFinite(total) && total > 0 && Number.isFinite(free)) {
+      const usedPct = Number((((total - free) / total) * 100).toFixed(1));
+      health.diskTotalBytes = total;
+      health.diskFreeBytes = free;
+      health.diskUsedPct = usedPct;
+      health.diskLevel = usedPct >= 90 ? 'danger' : usedPct >= 80 ? 'warn' : 'ok';
+    }
+  } catch { /* statfs unavailable on some virtual filesystems */ }
+  try {
+    const entries = await fs.readdir(path.join(dataDir, 'multiplayer', 'backups'));
+    health.multiplayerBackupsCount = entries.filter(name => name.endsWith('.sqlite')).length;
+  } catch { /* backups dir may not exist in dev/test */ }
+  return health;
+}
 
 // 管理员密钥：必须通过 .env ADMIN_KEY 配置，未配置时管理面板整体禁用（无默认密码）
 const ADMIN_KEY = process.env.ADMIN_KEY || '';
@@ -47,6 +81,7 @@ router.get('/stats', asyncRoute(async (req, res) => {
     const totalUsers = userList.length;
     const bannedUsers = userList.filter(u => u.banned).length;
     const totalSaves = await getTotalSaveCount();
+    const systemHealth = await collectSystemHealth(getDataDir());
 
     // 最近登录的用户
     const recentLogins = loginLog.slice(-20).reverse();
@@ -64,6 +99,7 @@ router.get('/stats', asyncRoute(async (req, res) => {
       yesterdayLogins: activity.yesterdayActive,
       todayOauthLogins: activity.todayBreakdown.oauth,
       last7Days: activity.last7Days,
+      systemHealth,
       recentLogins
     });
   } catch (err) {

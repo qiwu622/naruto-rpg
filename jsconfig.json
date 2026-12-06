@@ -1,0 +1,24 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "allowJs": true,
+    "checkJs": false,
+    "resolveJsonModule": true,
+    "noEmit": true
+  },
+  "include": [
+    "js/**/*.js",
+    "server/**/*.js",
+    "scripts/**/*.mjs"
+  ],
+  "exclude": [
+    "node_modules",
+    "public",
+    "dist",
+    "android",
+    "js/vendor",
+    "js/data/generated"
+  ]
+}

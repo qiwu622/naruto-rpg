@@ -37,6 +37,16 @@ nav button:hover{color:var(--text);border-color:rgba(255,255,255,.2)}
 nav button.danger:hover{color:var(--red);border-color:rgba(239,68,68,.3)}
 main{padding:24px;max-width:1280px;margin:0 auto;position:relative;z-index:1}
 
+/* Health Strip */
+.health-strip{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;padding:12px 18px;margin-bottom:20px;background:var(--surface);border:1px solid var(--border);border-radius:14px;font-size:12px;color:var(--muted)}
+.health-strip.level-warn{border-color:rgba(245,158,11,.45);background:rgba(245,158,11,.06)}
+.health-strip.level-danger{border-color:rgba(239,68,68,.55);background:rgba(239,68,68,.08)}
+.health-item{display:inline-flex;align-items:center;gap:6px}
+.health-dot{width:8px;height:8px;border-radius:50%;background:var(--green)}
+.health-dot.warn{background:#f59e0b}
+.health-dot.danger{background:var(--red);box-shadow:0 0 8px var(--red)}
+.health-item strong{color:var(--text);font-weight:600}
+
 /* Stats Grid */
 .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-bottom:32px}
 .stat{background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:22px 24px;position:relative;overflow:hidden;transition:transform .2s,border-color .2s}
@@ -115,6 +125,7 @@ tbody tr:hover{background:rgba(255,255,255,.02)}
   </div>
 </nav>
 <main>
+  <div class="health-strip" id="healthStrip" style="display:none"></div>
   <div class="stats" id="stats"></div>
   <div class="chart-section">
     <h2>最近 7 天活跃账号（按账号 ID 去重 · 不受梯子换 IP 影响）</h2>
@@ -168,9 +179,42 @@ function logout() {
   document.getElementById('dashboard').style.display = 'none';
 }
 
+function formatBytes(b) {
+  if (!Number.isFinite(b) || b < 0) return '-';
+  const gb = b / (1024 ** 3);
+  return gb >= 1 ? `${gb.toFixed(1)} GB` : `${Math.round(b / (1024 ** 2))} MB`;
+}
+
+function formatUptime(sec) {
+  if (!Number.isFinite(sec) || sec < 0) return '-';
+  const d = Math.floor(sec / 86400);
+  const h = Math.floor((sec % 86400) / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  if (d > 0) return `${d}天 ${h}小时`;
+  if (h > 0) return `${h}小时 ${m}分`;
+  return `${m}分钟`;
+}
+
 async function refresh() {
   try {
     const s = await api('/stats');
+    const h = s.systemHealth;
+    const strip = document.getElementById('healthStrip');
+    if (h && strip) {
+      const lvl = h.diskLevel === 'danger' ? 'danger' : h.diskLevel === 'warn' ? 'warn' : 'ok';
+      strip.className = `health-strip level-${lvl}`;
+      strip.style.display = '';
+      const diskText = h.diskFreeBytes != null
+        ? `剩余 ${formatBytes(h.diskFreeBytes)} / ${formatBytes(h.diskTotalBytes)}（已用 ${h.diskUsedPct}%）`
+        : '未知';
+      const backupsText = h.multiplayerBackupsCount != null ? `${h.multiplayerBackupsCount} / 28 份` : '-';
+      strip.innerHTML = `
+        <span class="health-item"><span class="health-dot ${lvl}"></span>磁盘：<strong>${escHtml(diskText)}</strong></span>
+        <span class="health-item">内存：<strong>RSS ${escHtml(h.memoryRssMb)} MB</strong>（堆 ${escHtml(h.heapUsedMb)} MB）</span>
+        <span class="health-item">运行：<strong>${escHtml(formatUptime(h.uptimeSec))}</strong></span>
+        <span class="health-item">联机备份：<strong>${escHtml(backupsText)}</strong></span>
+        <span class="health-item">运行时：<strong>${escHtml(h.nodeVersion)}</strong></span>`;
+    }
     const tb = s.todayBreakdown || { web: 0, app: 0, oauth: 0 };
     const todayActive = s.todayActive ?? s.todayLogins ?? 0;
     const yesterdayActive = s.yesterdayActive ?? s.yesterdayLogins ?? 0;
@@ -183,8 +227,8 @@ async function refresh() {
       <div class="stat banned"><div class="icon">🚫</div><div class="value">${s.bannedUsers}</div><div class="label">封禁中</div><div class="sub">异常账号风控状态</div></div>`;
     const max = Math.max(...s.last7Days.map(d=>d.count), 1);
     document.getElementById('bars').innerHTML = s.last7Days.map(d => {
-      const tip = `${d.date}：${d.count} 活跃账号（Web ${d.web ?? 0} · App ${d.app ?? 0} · 新登 ${d.oauth ?? 0}）`;
-      return `<div class="bar-wrapper" title="${tip}"><div class="bar-count">${d.count}</div><div class="bar" style="height:${Math.max(d.count/max*100,2)}%"></div><div class="bar-date">${d.date.slice(5)}</div></div>`;
+      const tip = escHtml(`${d.date}：${d.count} 活跃账号（Web ${d.web ?? 0} · App ${d.app ?? 0} · 新登 ${d.oauth ?? 0}）`);
+      return `<div class="bar-wrapper" title="${tip}"><div class="bar-count">${d.count}</div><div class="bar" style="height:${Math.max(d.count/max*100,2)}%"></div><div class="bar-date">${escHtml(d.date.slice(5))}</div></div>`;
     }).join('');
     loadUsers();
   } catch(e) { alert('加载失败: '+e.message); }
