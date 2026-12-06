@@ -3,6 +3,7 @@
 > 面向 **3,800+ 真实用户** 的全栈 **Multi-Agent 交互式叙事与状态结算引擎**（Web / PWA / Android 跨端）。  
 > 当前承载火影忍者世界观跑团玩法，核心解决大模型长程游玩中的 **幻觉与设定漂移、不可信写入审批、600+ 回合零消耗记忆召回、超大本地存档防崩溃** 与 **实时双人联机一致性** 问题。
 
+[![CI](https://github.com/qiwu622/naruto-rpg/actions/workflows/ci.yml/badge.svg)](https://github.com/qiwu622/naruto-rpg/actions/workflows/ci.yml)
 [![Node.js](https://img.shields.io/badge/Node.js-22%2B-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![Frontend](https://img.shields.io/badge/Frontend-Web%20Components%20%2F%20ESM-1f6feb)](js/)
 [![Storage](https://img.shields.io/badge/Storage-IndexedDB%20%2B%20SQLite-003B57)](js/core/state-manager.js)

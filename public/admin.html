@@ -140,6 +140,10 @@ const KEY_STORE = 'naruto_admin_key';
 let key = localStorage.getItem(KEY_STORE) || '';
 let page = 1;
 
+function escHtml(v) {
+  return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
 function authHeaders() { return { 'x-admin-key': key }; }
 
 async function api(path, opts={}) {
@@ -193,15 +197,22 @@ async function loadUsers(p) {
     const d = await api(`/users?page=${page}&limit=20&search=${encodeURIComponent(q)}`);
     document.getElementById('usersTable').innerHTML = d.items.length === 0
       ? '<tr><td colspan="5" class="empty">无数据</td></tr>'
-      : d.items.map(u => `<tr>
-          <td><strong>${u.global_name||u.username||'未知'}</strong></td>
-          <td class="uid">${(u.id||'').slice(-14)||'-'}</td>
-          <td>${u.banned?'<span class="badge badge-banned">已封禁</span>':'<span class="badge badge-ok">正常</span>'}</td>
-          <td style="color:var(--muted);font-size:12px">${u.last_login?.slice(0,10)||'-'}</td>
-          <td>${u.banned
-            ?`<button class="btn-sm btn-unban" onclick="ban('${u.id}','unban')">解封</button>`
-            :`<button class="btn-sm btn-ban" onclick="ban('${u.id}','ban')">封禁</button>`}
-          </td></tr>`).join('');
+      : d.items.map(u => {
+          const displayName = escHtml(u.global_name || u.username || '未知');
+          const safeId = escHtml(u.id || '');
+          const shortId = escHtml((u.id || '').slice(-14) || '-');
+          const lastLogin = escHtml(u.last_login?.slice(0, 10) || '-');
+          const action = u.banned ? 'unban' : 'ban';
+          const btnClass = u.banned ? 'btn-sm btn-unban' : 'btn-sm btn-ban';
+          const btnText = u.banned ? '解封' : '封禁';
+          return `<tr>
+            <td><strong>${displayName}</strong></td>
+            <td class="uid">${shortId}</td>
+            <td>${u.banned ? '<span class="badge badge-banned">已封禁</span>' : '<span class="badge badge-ok">正常</span>'}</td>
+            <td style="color:var(--muted);font-size:12px">${lastLogin}</td>
+            <td><button class="${btnClass}" data-uid="${safeId}" data-action="${action}">${btnText}</button></td>
+          </tr>`;
+        }).join('');
     const tp = Math.ceil(d.total/20);
     document.getElementById('pages').innerHTML = Array.from({length:tp},(_,i)=>i+1)
       .map(i=>`<button class="${i===page?'active':''}" onclick="loadUsers(${i})">${i}</button>`).join('');
@@ -218,6 +229,13 @@ async function ban(id, action) {
     refresh();
   } catch(e) { alert(e.message); }
 }
+
+// Delegate ban/unban clicks safely without inline JS interpolation
+document.getElementById('usersTable').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-uid][data-action]');
+  if (!btn) return;
+  ban(btn.dataset.uid, btn.dataset.action);
+});
 
 // Init
 if (key) { login(); }

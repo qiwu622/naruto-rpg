@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  regression:
+    name: Core & Browser Regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Validate canon data & public sync
+        env:
+          NODE_ENV: test
+        run: |
+          npm run validate-project-timeline
+          npm run validate-canon
+          npm run validate-technique-descriptions
+          node scripts/public-sync-regression.mjs
+
+      - name: Run core, security & server regressions
+        env:
+          NODE_ENV: test
+        run: |
+          node scripts/security-regression.mjs
+          node scripts/server-regression.mjs
+          node scripts/memory-regression.mjs
+          node scripts/turn-receipt-regression.mjs
+          node scripts/timeline-regression.mjs
+          node scripts/save-crash-hardening-regression.mjs
+          node scripts/android-file-export-regression.mjs
+          node scripts/story-status-bar-regression.mjs
+          npm run test:lingxi
