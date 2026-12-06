@@ -1,6 +1,18 @@
 import jwt from 'jsonwebtoken';
 import { config } from '../config.js';
-import { getUser } from '../db/index.js';
+import { getUser, recordAccountActivity } from '../db/index.js';
+
+function resolveClientPlatform(req, credential) {
+  if (credential?.source === 'bearer') return 'app';
+  const hdr = String(req.headers?.['x-client-platform'] || '').toLowerCase();
+  if (hdr === 'android' || hdr === 'app') return 'app';
+  return 'web';
+}
+
+function trackAccountActivity(req, user, credential) {
+  if (!user?.id || user.id === 'dev_user') return;
+  void recordAccountActivity(user.id, resolveClientPlatform(req, credential)).catch(() => {});
+}
 
 /**
  * 提取请求中的 JWT 令牌
@@ -52,6 +64,7 @@ export async function requireAuth(req, res, next) {
     req.user = user;
     req.authSource = credential.source;
     req.authExpiresAt = Number.isFinite(decoded.exp) ? decoded.exp * 1000 : null;
+    trackAccountActivity(req, user, credential);
     next();
   } catch (err) {
     console.error('[AUTH] Token verification failed:', err.message);
@@ -95,6 +108,7 @@ export async function requireHtmlAuth(req, res, next) {
     }
 
     req.user = user;
+    trackAccountActivity(req, user, credential);
     next();
   } catch (err) {
     res.clearCookie('naruto_token');
@@ -117,6 +131,7 @@ export async function optionalAuth(req, res, next) {
     const user = await getUser(decoded.id);
     if (user && !user.banned) {
       req.user = user;
+      trackAccountActivity(req, user, credential);
     }
   } catch (err) {
     // 忽略错误，继续传递请求

@@ -38,15 +38,17 @@ nav button.danger:hover{color:var(--red);border-color:rgba(239,68,68,.3)}
 main{padding:24px;max-width:1280px;margin:0 auto;position:relative;z-index:1}
 
 /* Stats Grid */
-.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-bottom:32px}
-.stat{background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:24px;position:relative;overflow:hidden;transition:transform .2s,border-color .2s}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-bottom:32px}
+.stat{background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:22px 24px;position:relative;overflow:hidden;transition:transform .2s,border-color .2s}
 .stat:hover{transform:translateY(-2px);border-color:rgba(255,255,255,.12)}
-.stat .icon{font-size:24px;margin-bottom:12px}
-.stat .value{font-size:36px;font-weight:700;letter-spacing:-1px}
+.stat .icon{font-size:22px;margin-bottom:10px}
+.stat .value{font-size:34px;font-weight:700;letter-spacing:-1px}
 .stat .label{font-size:12px;color:var(--muted);margin-top:4px;text-transform:uppercase;letter-spacing:1px}
+.stat .sub{font-size:11px;color:var(--muted);margin-top:8px;opacity:.85}
 .stat::after{content:'';position:absolute;top:-20px;right:-20px;width:80px;height:80px;border-radius:50%;opacity:.08}
 .stat.dau .value{color:var(--blue)} .stat.dau::after{background:var(--blue)}
 .stat.mau .value{color:var(--accent)} .stat.mau::after{background:var(--accent)}
+.stat.avg .value{color:var(--gold)} .stat.avg::after{background:var(--gold)}
 .stat.total .value{color:var(--green)} .stat.total::after{background:var(--green)}
 .stat.banned .value{color:var(--red)} .stat.banned::after{background:var(--red)}
 
@@ -115,7 +117,7 @@ tbody tr:hover{background:rgba(255,255,255,.02)}
 <main>
   <div class="stats" id="stats"></div>
   <div class="chart-section">
-    <h2>最近 7 天活跃用户</h2>
+    <h2>最近 7 天活跃账号（按账号 ID 去重 · 不受梯子换 IP 影响）</h2>
     <div class="chart"><div class="bars" id="bars"></div></div>
   </div>
   <div class="table-section">
@@ -165,15 +167,21 @@ function logout() {
 async function refresh() {
   try {
     const s = await api('/stats');
+    const tb = s.todayBreakdown || { web: 0, app: 0, oauth: 0 };
+    const todayActive = s.todayActive ?? s.todayLogins ?? 0;
+    const yesterdayActive = s.yesterdayActive ?? s.yesterdayLogins ?? 0;
     document.getElementById('stats').innerHTML = `
-      <div class="stat dau"><div class="icon">👤</div><div class="value">${s.todayLogins}</div><div class="label">今日活跃</div></div>
-      <div class="stat mau"><div class="icon">📅</div><div class="value">${s.yesterdayLogins}</div><div class="label">昨日活跃</div></div>
-      <div class="stat total"><div class="icon">👥</div><div class="value">${s.totalUsers}</div><div class="label">总注册用户</div></div>
-      <div class="stat banned"><div class="icon">🚫</div><div class="value">${s.bannedUsers}</div><div class="label">封禁中</div></div>`;
+      <div class="stat dau"><div class="icon">👤</div><div class="value">${todayActive}</div><div class="label">今日活跃账号</div><div class="sub">Web ${tb.web} · App ${tb.app} · 新登 ${tb.oauth}</div></div>
+      <div class="stat mau"><div class="icon">📅</div><div class="value">${yesterdayActive}</div><div class="label">昨日活跃账号</div><div class="sub">按账号 ID 去重（含免重登活跃）</div></div>
+      <div class="stat avg"><div class="icon">📈</div><div class="value">${s.avg7dActive ?? '-'}</div><div class="label">近 7 日均日活</div><div class="sub">7 日去重活跃（WAU）：${s.wau ?? '-'} 账号</div></div>
+      <div class="stat avg"><div class="icon">🗓️</div><div class="value">${s.avg30dActive ?? '-'}</div><div class="label">近 30 日均日活</div><div class="sub">30 日去重活跃（MAU）：${s.mau ?? '-'} 账号</div></div>
+      <div class="stat total"><div class="icon">👥</div><div class="value">${s.totalUsers}</div><div class="label">总注册用户</div><div class="sub">云存档 ${s.totalSaves ?? 0} 份</div></div>
+      <div class="stat banned"><div class="icon">🚫</div><div class="value">${s.bannedUsers}</div><div class="label">封禁中</div><div class="sub">异常账号风控状态</div></div>`;
     const max = Math.max(...s.last7Days.map(d=>d.count), 1);
-    document.getElementById('bars').innerHTML = s.last7Days.map(d =>
-      `<div class="bar-wrapper"><div class="bar-count">${d.count}</div><div class="bar" style="height:${Math.max(d.count/max*100,2)}%"></div><div class="bar-date">${d.date.slice(5)}</div></div>`
-    ).join('');
+    document.getElementById('bars').innerHTML = s.last7Days.map(d => {
+      const tip = `${d.date}：${d.count} 活跃账号（Web ${d.web ?? 0} · App ${d.app ?? 0} · 新登 ${d.oauth ?? 0}）`;
+      return `<div class="bar-wrapper" title="${tip}"><div class="bar-count">${d.count}</div><div class="bar" style="height:${Math.max(d.count/max*100,2)}%"></div><div class="bar-date">${d.date.slice(5)}</div></div>`;
+    }).join('');
     loadUsers();
   } catch(e) { alert('加载失败: '+e.message); }
 }

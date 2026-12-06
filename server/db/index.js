@@ -17,6 +17,7 @@ import { UserRepository } from './user-repository.js';
 import { SaveRepository } from './save-repository.js';
 import { FavoritesRepository } from './favorites-repository.js';
 import { LoginLogRepository } from './login-log-repository.js';
+import { ActivityLogRepository } from './activity-log-repository.js';
 import { ImageAssetRepository } from './image-asset-repository.js';
 
 const legacyDbDir = path.dirname(fileURLToPath(import.meta.url));
@@ -26,6 +27,7 @@ const users = new UserRepository(path.join(dataDir, 'users.json'));
 const saves = new SaveRepository(path.join(dataDir, 'saves_index.json'), path.join(dataDir, 'saves'));
 const favorites = new FavoritesRepository(path.join(dataDir, 'favorites.json'));
 const loginLog = new LoginLogRepository(path.join(dataDir, 'login_log.json'));
+const activityLog = new ActivityLogRepository(path.join(dataDir, 'daily_activity.json'));
 const imageAssets = new ImageAssetRepository(path.join(dataDir, 'image-assets'), config.imageAssets);
 
 async function migrateLegacyData() {
@@ -62,7 +64,7 @@ async function migrateLegacyData() {
 export async function initDb() {
   await migrateLegacyData();
   console.log(`[DB] File-based Database initialized at ${dataDir}`);
-  await Promise.all([users.init(), saves.init(), favorites.init(), loginLog.init(), imageAssets.init()]);
+  await Promise.all([users.init(), saves.init(), favorites.init(), loginLog.init(), activityLog.init(), imageAssets.init()]);
   return true;
 }
 
@@ -149,6 +151,10 @@ export const removeUserFavorite = (userId, songId) => favorites.remove(userId, s
 export const recordLogin = (user) => loginLog.record(user);
 
 export const getLoginLog = () => loginLog.list();
+
+export const recordAccountActivity = (userId, source = 'web') => activityLog.record(userId, source);
+
+export const getDailyActivity = () => activityLog.getDailyMap();
 
 export const getDataDir = () => dataDir;
 

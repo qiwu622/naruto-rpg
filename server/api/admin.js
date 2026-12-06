@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { getAllUsers, banUser, unbanUser, getLoginLog, getTotalSaveCount } from '../db/index.js';
+import { getAllUsers, banUser, unbanUser, getLoginLog, getDailyActivity, getTotalSaveCount } from '../db/index.js';
+import { summarizeAccountActivity } from '../db/activity-log-repository.js';
 import { asyncRoute } from '../middleware/async-route.js';
 
 // 管理员密钥：必须通过 .env ADMIN_KEY 配置，未配置时管理面板整体禁用（无默认密码）
@@ -40,29 +41,30 @@ router.get('/stats', asyncRoute(async (req, res) => {
     const userList = Object.values(users);
 
     const loginLog = await getLoginLog();
-
-    const todayLogins = new Set(loginLog.filter(l => l.date === today).map(l => l.id)).size;
-    const yesterday = new Date(now - 86400000).toISOString().slice(0, 10);
-    const yesterdayLogins = new Set(loginLog.filter(l => l.date === yesterday).map(l => l.id)).size;
+    const activityMap = await getDailyActivity();
+    const activity = summarizeAccountActivity({ activityMap, loginLog, now });
 
     const totalUsers = userList.length;
     const bannedUsers = userList.filter(u => u.banned).length;
     const totalSaves = await getTotalSaveCount();
-
-    // 最近7天活跃（独立用户数）
-    const last7Days = [];
-    for (let i = 6; i >= 0; i--) {
-      const d = new Date(now - i * 86400000).toISOString().slice(0, 10);
-      last7Days.push({ date: d, count: new Set(loginLog.filter(l => l.date === d).map(l => l.id)).size });
-    }
 
     // 最近登录的用户
     const recentLogins = loginLog.slice(-20).reverse();
 
     res.json({
       totalUsers, bannedUsers, totalSaves,
-      todayLogins, yesterdayLogins,
-      last7Days, recentLogins
+      todayActive: activity.todayActive,
+      yesterdayActive: activity.yesterdayActive,
+      todayBreakdown: activity.todayBreakdown,
+      avg7dActive: activity.avg7dActive,
+      avg30dActive: activity.avg30dActive,
+      wau: activity.wau,
+      mau: activity.mau,
+      todayLogins: activity.todayActive,
+      yesterdayLogins: activity.yesterdayActive,
+      todayOauthLogins: activity.todayBreakdown.oauth,
+      last7Days: activity.last7Days,
+      recentLogins
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
