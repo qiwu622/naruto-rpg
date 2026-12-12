@@ -7,7 +7,7 @@ export const DEEPSEEK_URL = 'https://api.deepseek.com/v1';
 
 export function isDeepSeekMode(config = {}) {
   return config.adaptationMode === 'deepseek'
-    && !['claude', 'anthropic', 'tavern'].includes(config.backend);
+    && !['claude', 'anthropic', 'tavern', 'vertex'].includes(config.backend);
 }
 
 export function markTurnContext(message) {

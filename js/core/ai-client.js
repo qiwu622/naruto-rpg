@@ -74,6 +74,28 @@ export function isLocalNetworkApiUrl(value) {
   return isPrivateIpv4(mapped?.[1] || hostname);
 }
 
+export const DEFAULT_VERTEX_API_URL = 'https://aiplatform.googleapis.com/v1/publishers/google';
+
+export function normalizeVertexModelId(model) {
+  return String(model || '').trim().replace(/^(?:publishers\/google\/)?models\//i, '');
+}
+
+export function resolveVertexKeyHeader(apiKey) {
+  return /^ya29\./.test(String(apiKey || '').trim()) ? 'Authorization' : 'x-goog-api-key';
+}
+
+export function buildVertexEndpointUrl(baseUrl, model, stream = false) {
+  const normalizedBase = normalizeApiBaseUrl(baseUrl || DEFAULT_VERTEX_API_URL, 'vertex') || DEFAULT_VERTEX_API_URL;
+  const cleanModel = normalizeVertexModelId(model);
+  if (!cleanModel) {
+    throw new Error('Vertex 模型名称不能为空');
+  }
+  const encodedModel = encodeURIComponent(cleanModel);
+  return stream
+    ? `${normalizedBase}/models/${encodedModel}:streamGenerateContent?alt=sse`
+    : `${normalizedBase}/models/${encodedModel}:generateContent`;
+}
+
 export function normalizeApiBaseUrl(value, backend = 'openai') {
   const raw = withLocalProtocol(value);
   if (!raw) return '';
@@ -83,16 +105,23 @@ export function normalizeApiBaseUrl(value, backend = 'openai') {
   parsed.search = '';
   parsed.hash = '';
   let pathname = parsed.pathname.replace(/\/+$/, '');
-  const endpointSuffixes = backend === 'claude'
-    ? ['/messages', '/models']
-    : ['/chat/completions', '/models'];
-  for (const suffix of endpointSuffixes) {
-    if (pathname.toLowerCase().endsWith(suffix)) {
-      pathname = pathname.slice(0, -suffix.length).replace(/\/+$/, '');
-      break;
+  if (backend === 'vertex') {
+    pathname = pathname
+      .replace(/\/models\/[^/]+:(?:stream)?generateContent$/i, '')
+      .replace(/\/models$/i, '')
+      .replace(/\/+$/, '');
+  } else {
+    const endpointSuffixes = backend === 'claude'
+      ? ['/messages', '/models']
+      : ['/chat/completions', '/models'];
+    for (const suffix of endpointSuffixes) {
+      if (pathname.toLowerCase().endsWith(suffix)) {
+        pathname = pathname.slice(0, -suffix.length).replace(/\/+$/, '');
+        break;
+      }
     }
   }
-  if (backend !== 'claude' && isLocalNetworkApiUrl(parsed.href) && (!pathname || pathname === '/')) {
+  if (backend !== 'claude' && backend !== 'vertex' && isLocalNetworkApiUrl(parsed.href) && (!pathname || pathname === '/')) {
     pathname = '/v1';
   }
   parsed.pathname = pathname || '/';
@@ -342,6 +371,86 @@ function contentText(value) {
   }).join('');
 }
 
+function vertexParts(data) {
+  const parts = data?.candidates?.[0]?.content?.parts;
+  return Array.isArray(parts) ? parts : [];
+}
+
+export function extractVertexUsage(data) {
+  const meta = data?.usageMetadata;
+  if (!meta || typeof meta !== 'object') return null;
+  const promptTokens = Number(meta.promptTokenCount);
+  const outputTokens = Number(meta.candidatesTokenCount);
+  const thoughtTokens = Number(meta.thoughtsTokenCount);
+  const cachedTokens = Number(meta.cachedContentTokenCount);
+  const usage = {};
+  if (Number.isFinite(promptTokens) && promptTokens >= 0) usage.prompt_tokens = promptTokens;
+  if (Number.isFinite(outputTokens) && outputTokens >= 0) usage.completion_tokens = outputTokens;
+  if (Number.isFinite(thoughtTokens) && thoughtTokens >= 0) {
+    usage.completion_tokens_details = { reasoning_tokens: thoughtTokens };
+  }
+  if (Number.isFinite(cachedTokens) && cachedTokens >= 0) {
+    usage.prompt_tokens_details = { cached_tokens: cachedTokens };
+  }
+  return Object.keys(usage).length ? usage : null;
+}
+
+function messageContentToPlainText(content) {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content.map(part => {
+      if (typeof part === 'string') return part;
+      if (part && typeof part === 'object' && typeof part.text === 'string') return part.text;
+      if (part && typeof part === 'object' && typeof part.content === 'string') return part.content;
+      return '';
+    }).join('');
+  }
+  if (content == null) return '';
+  return JSON.stringify(content);
+}
+
+export function buildVertexPayload(messages, options = {}) {
+  const systemParts = [];
+  const contents = [];
+
+  for (const msg of Array.isArray(messages) ? messages : []) {
+    if (!msg || typeof msg !== 'object') continue;
+    const role = String(msg.role || 'user').trim().toLowerCase();
+    const text = messageContentToPlainText(msg.content);
+    if (role === 'system') {
+      if (text.trim()) systemParts.push(text);
+      continue;
+    }
+    if (!hasNonEmptyMessageContent(msg.content) || !text) continue;
+    const vertexRole = role === 'assistant' || role === 'model' ? 'model' : 'user';
+    const prev = contents[contents.length - 1];
+    if (prev && prev.role === vertexRole) {
+      prev.parts.push({ text });
+    } else {
+      contents.push({ role: vertexRole, parts: [{ text }] });
+    }
+  }
+
+  const systemText = systemParts.join('\n\n');
+  if (contents.length === 0 && systemText) {
+    contents.push({ role: 'user', parts: [{ text: systemText }] });
+  }
+
+  const generationConfig = {
+    temperature: options.temperature ?? 0.9
+  };
+  if (options.top_p !== undefined) generationConfig.topP = options.top_p;
+  if (options.max_tokens !== 0) {
+    generationConfig.maxOutputTokens = options.max_tokens ?? 4096;
+  }
+
+  const body = { contents, generationConfig };
+  if (systemText) {
+    body.systemInstruction = { parts: [{ text: systemText }] };
+  }
+  return body;
+}
+
 function visibleResponseText(data) {
   const choice = data?.choices?.[0];
   const responseOutput = Array.isArray(data?.output)
@@ -349,16 +458,21 @@ function visibleResponseText(data) {
       item?.type === 'output_text' || item?.type === 'text'
     )).map(item => item.text || '').join('')
     : '';
+  const vertexText = vertexParts(data)
+    .filter(part => part && part.thought !== true && typeof part.text === 'string')
+    .map(part => part.text)
+    .join('');
   return contentText(choice?.delta?.content)
     || contentText(choice?.message?.content)
     || contentText(choice?.text)
     || contentText(data?.delta?.text)
     || (data?.type === 'response.output_text.delta' ? contentText(data.delta) : '')
     || contentText(data?.content)
-    || responseOutput;
+    || responseOutput
+    || vertexText;
 }
 
-// 思维链/推理内容：DeepSeek 走 reasoning_content，Claude 走 thinking 块。
+// 思维链/推理内容：DeepSeek 走 reasoning_content，Claude 走 thinking 块，Vertex/Gemini 走 part.thought。
 // 只在模型实际返回时输出，与正文分离，供 Agent 推演展示使用。
 function visibleReasoningText(data) {
   const choice = data?.choices?.[0];
@@ -377,12 +491,19 @@ function visibleReasoningText(data) {
       .map(block => block.thinking)
       .join('');
   }
+  const vertexThoughts = vertexParts(data)
+    .filter(part => part?.thought === true && typeof part.text === 'string' && part.text)
+    .map(part => part.text)
+    .join('');
+  if (vertexThoughts) return vertexThoughts;
   return '';
 }
 
 function emitCompletionMetadata(options, data) {
   const finishReason = data?.choices?.[0]?.finish_reason
-    ?? data?.delta?.stop_reason ?? data?.stop_reason;
+    ?? data?.delta?.stop_reason
+    ?? data?.stop_reason
+    ?? data?.candidates?.[0]?.finishReason;
   if (finishReason != null) options?.onFinish?.({ finishReason });
 }
 
@@ -1088,6 +1209,221 @@ class DeepSeekAdapter extends OpenAICompatibleAdapter {
   }
 }
 
+function collapseVertexResponse(data, options, model) {
+  const items = Array.isArray(data) ? data : [data];
+  let fullText = '';
+  let lastFinishReason = null;
+  let lastUsage = null;
+  for (const item of items) {
+    if (!item || typeof item !== 'object') continue;
+    if (item.error) throw createStreamPayloadError(item, 'Vertex AI');
+    emitCompletionMetadata(options, item);
+    emitReasoning(options, item);
+    const text = visibleResponseText(item);
+    if (text) fullText += text;
+    if (item.candidates?.[0]?.finishReason != null) {
+      lastFinishReason = item.candidates[0].finishReason;
+    }
+    const usage = extractVertexUsage(item);
+    if (usage) lastUsage = { ...lastUsage, ...usage };
+  }
+  if (lastUsage) eventBus.emit('ai:usage', { ...lastUsage, model });
+  return { text: fullText, finishReason: lastFinishReason, usage: lastUsage };
+}
+
+class VertexAdapter extends AIAdapter {
+  constructor(config) {
+    super();
+    this.apiUrl = normalizeApiBaseUrl(config.apiUrl || DEFAULT_VERTEX_API_URL, 'vertex') || DEFAULT_VERTEX_API_URL;
+    this.apiKey = config.apiKey || '';
+    this.model = normalizeVertexModelId(config.model || 'gemini-2.5-pro');
+  }
+
+  getModelInfo() {
+    return { name: this.model, contextWindow: 1000000 };
+  }
+
+  async chat(messages, options = {}) {
+    return (await this.chatDetailed(messages, options)).text;
+  }
+
+  async chatDetailed(messages, options = {}) {
+    const abortScope = createRequestAbortScope(options.signal);
+    try {
+      const targetUrl = buildVertexEndpointUrl(this.apiUrl, this.model, false);
+      const body = buildVertexPayload(messages, options);
+      const response = await this._fetch('/api/ai-proxy', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-target-url': targetUrl,
+          'x-user-api-key': this.apiKey,
+          'x-api-key-header': resolveVertexKeyHeader(this.apiKey),
+          'x-proxy-purpose': resolveProxyPurpose(options)
+        },
+        body: JSON.stringify(body),
+        signal: abortScope.signal
+      });
+      if (!response.ok) {
+        const err = await response.text();
+        throw new Error(`Vertex API Error ${response.status}: ${err}`);
+      }
+      const data = await response.json();
+      return collapseVertexResponse(data, options, this.model);
+    } catch (e) {
+      if (e.name === 'AbortError' || abortScope.signal.aborted) {
+        throw normalizeAbortError(e, abortScope.signal);
+      }
+      throw e;
+    } finally {
+      abortScope.dispose();
+    }
+  }
+
+  async chatStream(messages, options = {}, onChunk) {
+    let lastError = null;
+    const maxRetries = options.maxRetries ?? 2;
+    const retryDelay = options.retryDelay ?? 800;
+
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      if (attempt > 0) {
+        await waitWithAbort(retryDelay * Math.pow(2, attempt - 1), options.signal);
+        eventBus.emit('pipeline:retrying', { attempt, maxRetries });
+      }
+      try {
+        const abortScope = createRequestAbortScope(options.signal);
+        let fullContent = '';
+        try {
+          const targetUrl = buildVertexEndpointUrl(this.apiUrl, this.model, true);
+          const body = buildVertexPayload(messages, options);
+          const response = await this._fetch('/api/ai-proxy', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Accept': 'text/event-stream',
+              'x-target-url': targetUrl,
+              'x-user-api-key': this.apiKey,
+              'x-api-key-header': resolveVertexKeyHeader(this.apiKey),
+              'x-proxy-purpose': resolveProxyPurpose(options)
+            },
+            body: JSON.stringify(body),
+            signal: abortScope.signal
+          });
+
+          if (!response.ok) {
+            const err = await response.text();
+            const statusErr = new Error(`Vertex API ${response.status}: ${err.slice(0, 200)}`);
+            statusErr.statusCode = response.status;
+            statusErr.isRateLimited = response.status === 429;
+            statusErr.isAuthError = response.status === 401 || response.status === 403;
+            statusErr.isOverloaded = response.status >= 500;
+            throw statusErr;
+          }
+          if (!response.body) {
+            if (options.strictSingleRequest) {
+              throw new Error('当前为严格单调用模式，但服务未返回可读取的流；本回合不会自动改用第二次非流式请求，请手动重试或关闭流式输出');
+            }
+            fullContent = await this.chat(messages, { ...options, signal: abortScope.signal });
+            return fullContent;
+          }
+
+          let lastUsage = null;
+          const { eventCount, rawText } = await consumeStreamingBody(response.body, payload => {
+            if (payload.trim() === '[DONE]') return STREAM_COMPLETE;
+            const data = parseSseJsonPayload(payload, 'Vertex AI');
+            const streamError = createStreamPayloadError(data, 'Vertex AI');
+            if (streamError) {
+              streamError.partialResponse = fullContent || null;
+              throw streamError;
+            }
+            const usage = extractVertexUsage(data);
+            if (usage) lastUsage = { ...lastUsage, ...usage };
+            emitCompletionMetadata(options, data);
+            emitReasoning(options, data);
+            const text = visibleResponseText(data);
+            if (text) {
+              fullContent += text;
+              onChunk?.(text);
+            }
+          }, abortScope.signal);
+
+          if (lastUsage) eventBus.emit('ai:usage', { ...lastUsage, model: this.model });
+          if (eventCount > 0) {
+            if (fullContent) return fullContent;
+            throw new Error('Vertex AI 流已结束，但没有返回有效正文');
+          }
+
+          const data = parseJsonResponse(rawText, 'Vertex AI');
+          const collapsed = collapseVertexResponse(data, options, this.model);
+          if (collapsed.text) {
+            onChunk?.(collapsed.text);
+            return collapsed.text;
+          }
+          throw new Error(`Vertex AI 未返回有效回复: ${JSON.stringify(data)}`);
+        } catch (fetchError) {
+          let failure = fetchError;
+          const partial = failure.partialResponse || fullContent || null;
+          if (failure.name === 'AbortError' || abortScope.signal.aborted) {
+            failure = normalizeAbortError(failure, abortScope.signal);
+          }
+          if (partial) failure.partialResponse = partial;
+          if (failure.isCancelled || partial) {
+            lastError = failure;
+            throw failure;
+          }
+          if (failure.statusCode === 429 && attempt < maxRetries) {
+            await waitWithAbort((retryDelay * 3) * Math.pow(2, attempt), options.signal);
+          }
+          lastError = failure;
+          if (isPermanentRequestError(failure) || failure.isAuthError || failure.isCancelled || attempt >= maxRetries) {
+            throw lastError;
+          }
+        } finally {
+          abortScope.dispose();
+        }
+      } catch (outerError) {
+        lastError = outerError;
+        if (isPermanentRequestError(outerError) || outerError.isAuthError || outerError.isCancelled || outerError.partialResponse) {
+          throw outerError;
+        }
+        if (attempt >= maxRetries) throw outerError;
+      }
+    }
+    throw lastError || new Error('Vertex API 生成失败');
+  }
+
+  validateConfig(config) {
+    return !!normalizeVertexModelId(config.model);
+  }
+
+  static async listModels(config) {
+    const apiUrl = normalizeApiBaseUrl(config.apiUrl || DEFAULT_VERTEX_API_URL, 'vertex') || DEFAULT_VERTEX_API_URL;
+    const response = await new AIAdapter()._fetch('/api/ai-proxy', {
+      method: 'GET',
+      headers: {
+        'x-target-url': `${apiUrl}/models`,
+        'x-user-api-key': config.apiKey || '',
+        'x-api-key-header': resolveVertexKeyHeader(config.apiKey)
+      }
+    });
+    if (!response.ok) {
+      const err = await response.text();
+      throw new Error(`模型列表读取失败 ${response.status}: ${err}`);
+    }
+    const data = await response.json();
+    const rawModels = Array.isArray(data.models)
+      ? data.models
+      : (Array.isArray(data.data) ? data.data : []);
+    return rawModels
+      .map(item => {
+        const raw = typeof item === 'string' ? item : (item?.name || item?.id || item?.model || '');
+        return normalizeVertexModelId(raw);
+      })
+      .filter(Boolean)
+      .sort((a, b) => a.localeCompare(b));
+  }
+}
+
 export class AIClient {
   constructor() {
     this.adapter = null;
@@ -1113,6 +1449,9 @@ export class AIClient {
         break;
       case 'claude':
         this.adapter = new ClaudeAdapter(this._config);
+        break;
+      case 'vertex':
+        this.adapter = new VertexAdapter(this._config);
         break;
       case 'deepseek':
         this.adapter = new DeepSeekAdapter(this._config);
@@ -1183,8 +1522,12 @@ export class AIClient {
   // ── 代理模式：所有请求经 /api/ai-proxy 转发 ──
   async _proxyChat(messages, options, stream, onChunk, detailed = false, recoveryAttempt = false) {
     const config = this._config || {};
-    const targetUrl = this._buildApiUrl();
-    const apiKeyHeader = config.backend === 'claude' ? 'x-api-key' : 'Authorization';
+    const isClaude = config.backend === 'claude';
+    const isVertex = config.backend === 'vertex';
+    const targetUrl = this._buildApiUrl(stream);
+    const apiKeyHeader = isClaude
+      ? 'x-api-key'
+      : (isVertex ? resolveVertexKeyHeader(config.apiKey) : 'Authorization');
     const requestController = new AbortController();
     const parentSignal = options.signal;
     const abortFromParent = () => {
@@ -1195,7 +1538,6 @@ export class AIClient {
     else parentSignal?.addEventListener('abort', abortFromParent, { once: true });
     if (!parentSignal) this._abortController = requestController;
 
-    const isClaude = config.backend === 'claude';
     const headers = {
       'Content-Type': 'application/json',
       'x-target-url': targetUrl,
@@ -1209,23 +1551,28 @@ export class AIClient {
       headers['anthropic-beta'] = 'prompt-caching-2024-07-31';
     }
 
-    const converted = isClaude && typeof this.adapter?._convertMessages === 'function'
-      ? this.adapter._convertMessages(messages)
-      : { messages: normalizeOpenAIMessageOrder(isDeepSeekMode(config) ? prepareDeepSeekMessages(messages) : messages) };
-    let body = {
-      model: config.model,
-      messages: converted.messages,
-      temperature: options.temperature ?? 0.9,
-      stream: stream || false,
-    };
-    if (isClaude) body.max_tokens = resolveRequiredMaxTokens(options);
-    else applyOptionalMaxTokens(body, options);
-    // Keep proxied OpenAI-compatible streaming aligned with the direct adapter.
-    // Some relays do not start their SSE response unless stream_options is present.
-    if (stream && !isClaude) body.stream_options = { include_usage: true };
-    if (converted.system) body.system = converted.system;
-    if (options.top_p !== undefined) body.top_p = options.top_p;
-    body = applyDeepSeekRequest(body, config);
+    let body;
+    if (isVertex) {
+      body = buildVertexPayload(messages, options);
+    } else {
+      const converted = isClaude && typeof this.adapter?._convertMessages === 'function'
+        ? this.adapter._convertMessages(messages)
+        : { messages: normalizeOpenAIMessageOrder(isDeepSeekMode(config) ? prepareDeepSeekMessages(messages) : messages) };
+      body = {
+        model: config.model,
+        messages: converted.messages,
+        temperature: options.temperature ?? 0.9,
+        stream: stream || false,
+      };
+      if (isClaude) body.max_tokens = resolveRequiredMaxTokens(options);
+      else applyOptionalMaxTokens(body, options);
+      // Keep proxied OpenAI-compatible streaming aligned with the direct adapter.
+      // Some relays do not start their SSE response unless stream_options is present.
+      if (stream && !isClaude) body.stream_options = { include_usage: true };
+      if (converted.system) body.system = converted.system;
+      if (options.top_p !== undefined) body.top_p = options.top_p;
+      body = applyDeepSeekRequest(body, config);
+    }
     let streamedContent = '';
 
     try {
@@ -1255,6 +1602,8 @@ export class AIClient {
           const event = parseSseJsonPayload(payload, '代理 AI');
           if (event.usage) lastUsage = { ...lastUsage, ...event.usage };
           if (event.message?.usage) lastUsage = { ...lastUsage, ...event.message.usage };
+          const vertexUsage = extractVertexUsage(event);
+          if (vertexUsage) lastUsage = { ...lastUsage, ...vertexUsage };
           const streamError = createStreamPayloadError(event, '代理 AI');
           if (streamError) {
             streamError.partialResponse = streamedContent || null;
@@ -1271,8 +1620,8 @@ export class AIClient {
           if (streamedContent.trim()) return streamedContent;
           if (!recoveryAttempt && !options.strictSingleRequest && !isDeepSeekMode(config)) {
             const recoveryOptions = { ...options };
-            if (Number(body.max_tokens) > 0) {
-              const requestedTokens = Number(body.max_tokens);
+            const requestedTokens = Number(body.max_tokens ?? body.generationConfig?.maxOutputTokens);
+            if (requestedTokens > 0) {
               recoveryOptions.max_tokens = Math.min(16000, Math.max(4096, requestedTokens * 2));
             }
             const recovered = await this._proxyChat(
@@ -1291,11 +1640,20 @@ export class AIClient {
         data = await response.json();
       }
 
-      // 非流式或未按流返回（例如报错提示）
+      // 非流式或未按流返回（例如报错提示 / Vertex JSON 数组响应）
+      if (isVertex && Array.isArray(data)) {
+        const collapsed = collapseVertexResponse(data, options, config.model);
+        if (recoveryAttempt && !String(collapsed.text || '').trim()) {
+          throw new Error('代理 AI 非流式恢复仍未返回有效正文');
+        }
+        if (stream && collapsed.text) onChunk?.(collapsed.text);
+        return detailed ? collapsed : collapsed.text;
+      }
       if (data.error) {
         throw createStreamPayloadError(data, '代理 AI');
       }
-      if (data.usage) eventBus.emit('ai:usage', { ...data.usage, model: config.model });
+      const usage = data.usage || extractVertexUsage(data);
+      if (usage) eventBus.emit('ai:usage', { ...usage, model: config.model });
       emitCompletionMetadata(options, data);
       emitReasoning(options, data);
       const text = visibleResponseText(data);
@@ -1308,8 +1666,8 @@ export class AIClient {
           text,
           finishReason: isClaude
             ? (data.stop_reason ?? null)
-            : (data.choices?.[0]?.finish_reason ?? null),
-          usage: data.usage ?? null
+            : (isVertex ? (data.candidates?.[0]?.finishReason ?? null) : (data.choices?.[0]?.finish_reason ?? null)),
+          usage: usage ?? null
         };
       }
       return text;
@@ -1337,13 +1695,15 @@ export class AIClient {
     }
   }
 
-  _buildApiUrl() {
+  _buildApiUrl(stream = false) {
     const config = this._config || {};
     const backend = config.backend || 'openai';
     const baseUrl = normalizeApiBaseUrl(config.apiUrl || '', backend);
     switch (backend) {
       case 'claude':
         return `${baseUrl || 'https://api.anthropic.com/v1'}/messages`;
+      case 'vertex':
+        return buildVertexEndpointUrl(baseUrl || DEFAULT_VERTEX_API_URL, config.model, stream);
       case 'deepseek':
         return `${baseUrl || 'https://api.deepseek.com/v1'}/chat/completions`;
       case 'openai':
@@ -1357,8 +1717,10 @@ export class AIClient {
     const backend = config.backend || 'openai';
     if (!config.apiUrl && backend === 'deepseek') config = { ...config, apiUrl: 'https://api.deepseek.com/v1' };
     if (!config.apiUrl && backend === 'claude') config = { ...config, apiUrl: 'https://api.anthropic.com/v1' };
+    if (!config.apiUrl && backend === 'vertex') config = { ...config, apiUrl: DEFAULT_VERTEX_API_URL };
     if (!config.apiUrl) throw new Error('请先填写 API 地址');
     if (backend === 'claude') return ClaudeAdapter.listModels(config);
+    if (backend === 'vertex') return VertexAdapter.listModels(config);
     return OpenAICompatibleAdapter.listModels(config);
   }
 

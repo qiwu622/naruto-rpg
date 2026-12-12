@@ -88,7 +88,7 @@ function mergeObject(base, value) {
 }
 
 const IMAGE_MODEL_NAME_HINT = /(?:^|[-_.\/])(gpt[-_.]?image|dall[-_.]?e|flux|sdxl|stable[-_.]?diffusion|imagen(?:[-_.]|$)|ideogram|recraft|qwen[-_.]?image|seedream|kolors|playground|kandinsky)(?:[-_.\/]|$)/i;
-const API_KEY_HEADERS = Object.freeze(['Authorization', 'x-api-key', 'api-key']);
+const API_KEY_HEADERS = Object.freeze(['Authorization', 'x-api-key', 'api-key', 'x-goog-api-key']);
 const MAX_MODEL_ID_LENGTH = 512;
 const MAX_MODEL_CATALOG_SIZE = 5000;
 
@@ -132,7 +132,9 @@ export function deriveImageApiKeyHeader(value = {}) {
   const allowed = API_KEY_HEADERS.find(header => header.toLowerCase() === explicit.toLowerCase());
   if (allowed) return allowed;
   const backend = String(config.backend || '').trim().toLowerCase();
-  return backend === 'claude' || backend === 'anthropic' ? 'x-api-key' : 'Authorization';
+  if (backend === 'claude' || backend === 'anthropic') return 'x-api-key';
+  if (backend === 'vertex') return /^ya29\./.test(String(config.apiKey || '').trim()) ? 'Authorization' : 'x-goog-api-key';
+  return 'Authorization';
 }
 
 export function reusableMainApiConfig(value = {}) {

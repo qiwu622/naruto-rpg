@@ -1,0 +1,287 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {
+  AIClient,
+  DEFAULT_VERTEX_API_URL,
+  buildVertexEndpointUrl,
+  buildVertexPayload,
+  extractVertexUsage,
+  normalizeApiBaseUrl,
+  normalizeVertexModelId,
+  resolveVertexKeyHeader
+} from '../js/core/ai-client.js';
+import { eventBus } from '../js/core/event-bus.js';
+import { isDeepSeekMode, readTokenUsage } from '../js/core/deepseek-mode.js';
+import { deriveImageApiKeyHeader } from '../js/ui/image-studio-controller.js';
+import { normalizeMainPanelApiScheme } from '../js/multiplayer/main-api-scheme-bridge.js';
+
+let passed = 0;
+
+async function test(name, fn) {
+  await fn();
+  passed++;
+  console.log(`PASS: ${name}`);
+}
+
+await test('Vertex URL normalization and endpoint construction cover Express, Regional, Gemini and relay formats', () => {
+  assert.equal(
+    normalizeApiBaseUrl('https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-pro:streamGenerateContent?alt=sse', 'vertex'),
+    'https://aiplatform.googleapis.com/v1/publishers/google'
+  );
+  assert.equal(
+    normalizeApiBaseUrl('https://us-central1-aiplatform.googleapis.com/v1/projects/p1/locations/us-central1/publishers/google/models/gemini-2.5-flash:generateContent', 'vertex'),
+    'https://us-central1-aiplatform.googleapis.com/v1/projects/p1/locations/us-central1/publishers/google'
+  );
+  assert.equal(
+    normalizeApiBaseUrl('https://generativelanguage.googleapis.com/v1beta/models', 'vertex'),
+    'https://generativelanguage.googleapis.com/v1beta'
+  );
+  assert.equal(normalizeVertexModelId('publishers/google/models/gemini-2.5-pro'), 'gemini-2.5-pro');
+  assert.equal(normalizeVertexModelId('models/gemini-2.5-flash'), 'gemini-2.5-flash');
+  assert.equal(
+    buildVertexEndpointUrl('', 'models/gemini-2.5-pro', false),
+    `${DEFAULT_VERTEX_API_URL}/models/gemini-2.5-pro:generateContent`
+  );
+  assert.equal(
+    buildVertexEndpointUrl('https://relay.example.com/v1beta', 'gemini-2.5-pro', true),
+    'https://relay.example.com/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse'
+  );
+});
+
+await test('Vertex key header uses x-goog-api-key for API keys and Authorization for OAuth ya29 tokens', () => {
+  assert.equal(resolveVertexKeyHeader('AQ.Ab8RN6-example'), 'x-goog-api-key');
+  assert.equal(resolveVertexKeyHeader('AIzaSy-example'), 'x-goog-api-key');
+  assert.equal(resolveVertexKeyHeader('ya29.a0AfH6SM-example'), 'Authorization');
+  assert.equal(deriveImageApiKeyHeader({ backend: 'vertex', apiKey: 'AIzaSy-test' }), 'x-goog-api-key');
+  assert.equal(deriveImageApiKeyHeader({ backend: 'vertex', apiKey: 'ya29.token' }), 'Authorization');
+});
+
+await test('buildVertexPayload converts systemInstruction, merges consecutive roles, and respects max_tokens=0', () => {
+  const payload = buildVertexPayload([
+    { role: 'system', content: '规则一' },
+    { role: 'system', content: '规则二' },
+    { role: 'user', content: '第一句' },
+    { role: 'user', content: '第二句' },
+    { role: 'assistant', content: '   ' },
+    { role: 'assistant', content: '回应' },
+    { role: 'user', content: '继续' }
+  ], { temperature: 0.7, top_p: 0.9, max_tokens: 2048 });
+
+  assert.deepEqual(payload.systemInstruction, { parts: [{ text: '规则一\n\n规则二' }] });
+  assert.deepEqual(payload.contents, [
+    { role: 'user', parts: [{ text: '第一句' }, { text: '第二句' }] },
+    { role: 'model', parts: [{ text: '回应' }] },
+    { role: 'user', parts: [{ text: '继续' }] }
+  ]);
+  assert.deepEqual(payload.generationConfig, {
+    temperature: 0.7,
+    topP: 0.9,
+    maxOutputTokens: 2048
+  });
+
+  const agentPayload = buildVertexPayload([{ role: 'user', content: 'hi' }], { max_tokens: 0 });
+  assert.equal('maxOutputTokens' in agentPayload.generationConfig, false);
+});
+
+await test('extractVertexUsage maps Vertex usageMetadata to unified token usage metrics', () => {
+  const usage = extractVertexUsage({
+    usageMetadata: {
+      promptTokenCount: 1200,
+      candidatesTokenCount: 350,
+      thoughtsTokenCount: 90,
+      cachedContentTokenCount: 400
+    }
+  });
+  const parsed = readTokenUsage(usage);
+  assert.equal(parsed.input, 1200);
+  assert.equal(parsed.output, 350);
+  assert.equal(parsed.reasoning, 90);
+  assert.equal(parsed.hit, 400);
+  assert.equal(parsed.miss, 800);
+  assert.equal(parsed.cacheKnown, true);
+});
+
+await test('Vertex direct streaming separates thought parts from visible text and emits usage & finishReason', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalLocation = globalThis.location;
+  globalThis.location = { hostname: 'localhost' };
+
+  let capturedUrl = '';
+  let capturedHeaders = null;
+  let capturedBody = null;
+  globalThis.fetch = async (url, init) => {
+    capturedUrl = String(url);
+    capturedHeaders = init?.headers || {};
+    capturedBody = JSON.parse(init?.body || '{}');
+    const sse = [
+      `data: ${JSON.stringify({
+        candidates: [{ content: { role: 'model', parts: [{ text: '先推演局势', thought: true }] } }]
+      })}`,
+      `data: ${JSON.stringify({
+        candidates: [{ content: { role: 'model', parts: [{ text: '木叶村的清晨' }] } }]
+      })}`,
+      `data: ${JSON.stringify({
+        candidates: [{ content: { role: 'model', parts: [{ text: '薄雾未散。' }] }, finishReason: 'STOP' }],
+        usageMetadata: { promptTokenCount: 500, candidatesTokenCount: 120, thoughtsTokenCount: 40, cachedContentTokenCount: 100 }
+      })}`,
+      ''
+    ].join('\n\n');
+    return new Response(sse, { headers: { 'Content-Type': 'text/event-stream' } });
+  };
+
+  const usages = [];
+  const offUsage = eventBus.on('ai:usage', payload => usages.push(payload));
+  try {
+    const client = new AIClient();
+    client.configure({
+      backend: 'vertex',
+      apiUrl: 'https://aiplatform.googleapis.com/v1/publishers/google',
+      apiKey: 'AQ.test-key',
+      model: 'models/gemini-2.5-pro',
+      useProxy: false
+    });
+
+    const chunks = [];
+    const thoughts = [];
+    const finishes = [];
+    const text = await client.chatStream(
+      [{ role: 'system', content: '你是火影旁白' }, { role: 'user', content: '开始' }],
+      {
+        maxRetries: 0,
+        onReasoning: t => thoughts.push(t),
+        onFinish: f => finishes.push(f)
+      },
+      chunk => chunks.push(chunk)
+    );
+
+    assert.equal(capturedUrl, 'https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-pro:streamGenerateContent?alt=sse');
+    assert.equal(capturedHeaders['x-goog-api-key'], 'AQ.test-key');
+    assert.equal(capturedHeaders.Authorization, undefined);
+    assert.deepEqual(capturedBody.systemInstruction, { parts: [{ text: '你是火影旁白' }] });
+    assert.equal(text, '木叶村的清晨薄雾未散。');
+    assert.deepEqual(chunks, ['木叶村的清晨', '薄雾未散。']);
+    assert.deepEqual(thoughts, ['先推演局势']);
+    assert.deepEqual(finishes, [{ finishReason: 'STOP' }]);
+    assert.equal(usages.length, 1);
+    assert.equal(usages[0].prompt_tokens, 500);
+    assert.equal(usages[0].completion_tokens, 120);
+  } finally {
+    offUsage();
+    globalThis.fetch = originalFetch;
+    if (originalLocation === undefined) delete globalThis.location;
+    else globalThis.location = originalLocation;
+  }
+});
+
+await test('Vertex proxied chatStream and chatDetailed route via /api/ai-proxy with correct headers and endpoints', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalLocation = globalThis.location;
+  globalThis.location = { hostname: 'www.qiwu.asia' };
+
+  const requests = [];
+  globalThis.fetch = async (url, init) => {
+    requests.push({ url: String(url), headers: init?.headers || {}, body: JSON.parse(init?.body || '{}') });
+    if (requests.length === 1) {
+      const sse = [
+        `data: ${JSON.stringify({
+          candidates: [{ content: { role: 'model', parts: [{ text: '代理流正文' }] }, finishReason: 'STOP' }],
+          usageMetadata: { promptTokenCount: 200, candidatesTokenCount: 50 }
+        })}`,
+        ''
+      ].join('\n\n');
+      return new Response(sse, { headers: { 'Content-Type': 'text/event-stream' } });
+    }
+    return new Response(JSON.stringify({
+      candidates: [{ content: { role: 'model', parts: [{ text: '代理非流正文' }] }, finishReason: 'STOP' }],
+      usageMetadata: { promptTokenCount: 300, candidatesTokenCount: 80 }
+    }), { headers: { 'Content-Type': 'application/json' } });
+  };
+
+  try {
+    const client = new AIClient();
+    client.configure({
+      backend: 'vertex',
+      apiUrl: 'https://us-central1-aiplatform.googleapis.com/v1/projects/demo/locations/us-central1/publishers/google',
+      apiKey: 'ya29.oauth-token',
+      model: 'gemini-2.5-flash',
+      useProxy: true
+    });
+
+    const streamed = await client.chatStream([{ role: 'user', content: '测试流式' }], { maxRetries: 0 });
+    const detailed = await client.chatDetailed([{ role: 'user', content: '测试非流' }], {});
+
+    assert.equal(streamed, '代理流正文');
+    assert.equal(detailed.text, '代理非流正文');
+    assert.equal(detailed.finishReason, 'STOP');
+    assert.equal(detailed.usage.prompt_tokens, 300);
+
+    assert.equal(requests[0].url, '/api/ai-proxy');
+    assert.equal(
+      requests[0].headers['x-target-url'],
+      'https://us-central1-aiplatform.googleapis.com/v1/projects/demo/locations/us-central1/publishers/google/models/gemini-2.5-flash:streamGenerateContent?alt=sse'
+    );
+    assert.equal(requests[0].headers['x-api-key-header'], 'Authorization');
+    assert.equal(
+      requests[1].headers['x-target-url'],
+      'https://us-central1-aiplatform.googleapis.com/v1/projects/demo/locations/us-central1/publishers/google/models/gemini-2.5-flash:generateContent'
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalLocation === undefined) delete globalThis.location;
+    else globalThis.location = originalLocation;
+  }
+});
+
+await test('Vertex listModels parses both Gemini native models[] and OpenAI-style data[] responses', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalLocation = globalThis.location;
+  globalThis.location = { hostname: 'localhost' };
+
+  let call = 0;
+  globalThis.fetch = async () => {
+    call++;
+    if (call === 1) {
+      return new Response(JSON.stringify({
+        models: [
+          { name: 'models/gemini-2.5-pro' },
+          { name: 'publishers/google/models/gemini-2.5-flash' }
+        ]
+      }), { headers: { 'Content-Type': 'application/json' } });
+    }
+    return new Response(JSON.stringify({
+      data: [{ id: 'gemini-2.5-pro' }, { id: 'gemini-2.0-flash' }]
+    }), { headers: { 'Content-Type': 'application/json' } });
+  };
+
+  try {
+    const client = new AIClient();
+    const nativeList = await client.listModels({
+      backend: 'vertex',
+      apiUrl: 'https://generativelanguage.googleapis.com/v1beta',
+      apiKey: 'AIza-key'
+    });
+    const relayList = await client.listModels({
+      backend: 'vertex',
+      apiUrl: 'https://relay.example.com/v1',
+      apiKey: 'relay-key'
+    });
+    assert.deepEqual(nativeList, ['gemini-2.5-flash', 'gemini-2.5-pro']);
+    assert.deepEqual(relayList, ['gemini-2.0-flash', 'gemini-2.5-pro']);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalLocation === undefined) delete globalThis.location;
+    else globalThis.location = originalLocation;
+  }
+});
+
+await test('Vertex is excluded from DeepSeek mode, rejected cleanly by multiplayer bridge, and allowed by server proxy header whitelist', () => {
+  assert.equal(isDeepSeekMode({ backend: 'vertex', adaptationMode: 'deepseek' }), false);
+  assert.throws(
+    () => normalizeMainPanelApiScheme({ backend: 'vertex', apiUrl: DEFAULT_VERTEX_API_URL, model: 'gemini-2.5-pro' }),
+    error => error?.code === 'MULTIPLAYER_API_SCHEME_UNSUPPORTED'
+  );
+  const proxySource = fs.readFileSync(new URL('../server/api/ai-proxy.js', import.meta.url), 'utf8');
+  assert.match(proxySource, /ALLOWED_KEY_HEADERS\s*=\s*\[[^\]]*'x-goog-api-key'/);
+});
+
+console.log(`ALL ${passed} VERTEX API REGRESSION TESTS PASSED`);

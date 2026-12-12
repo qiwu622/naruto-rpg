@@ -47,6 +47,7 @@ jobs:
         run: |
           node scripts/security-regression.mjs
           node scripts/server-regression.mjs
+          node scripts/vertex-api-regression.mjs
           node scripts/activity-log-regression.mjs
           node scripts/memory-regression.mjs
           node scripts/turn-receipt-regression.mjs

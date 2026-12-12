@@ -422,7 +422,7 @@ router.all('/', asyncRoute(async (req, res) => {
     return res.status(400).json({ error: '不支持的代理用途 x-proxy-purpose' });
   }
   // 白名单：仅允许标准的 API key 请求头名称
-  const ALLOWED_KEY_HEADERS = ['authorization', 'x-api-key', 'api-key'];
+  const ALLOWED_KEY_HEADERS = ['authorization', 'x-api-key', 'api-key', 'x-goog-api-key'];
   if (!ALLOWED_KEY_HEADERS.includes(apiKeyHeaderName.toLowerCase())) {
     return res.status(451).json({ error: '不允许的 x-api-key-header 值' });
   }

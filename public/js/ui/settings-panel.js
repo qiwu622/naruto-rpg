@@ -465,6 +465,7 @@ class SettingsPanel extends HTMLElement {
                        <option value="inherit">跟随主模型</option>
                        <option value="openai">OpenAI 兼容</option>
                        <option value="claude">Claude / Anthropic</option>
+                       <option value="vertex">Vertex / Gemini 兼容</option>
                        <option value="deepseek">DeepSeek</option>
                        <option value="custom">自定义兼容</option>
                        <option value="tavern">酒馆环境</option>
@@ -502,6 +503,7 @@ class SettingsPanel extends HTMLElement {
                         <option value="inherit">跟随主模型</option>
                         <option value="openai">OpenAI 兼容</option>
                         <option value="claude">Claude / Anthropic</option>
+                        <option value="vertex">Vertex / Gemini 兼容</option>
                         <option value="deepseek">DeepSeek</option>
                         <option value="custom">自定义兼容</option>
                       </select>

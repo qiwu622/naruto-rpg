@@ -25,6 +25,12 @@ function backendDetails(value) {
       '酒馆方案不能用于服务端联机模型，请选择公网 HTTPS API 方案'
     );
   }
+  if (backend === 'vertex') {
+    throw bridgeError(
+      'MULTIPLAYER_API_SCHEME_UNSUPPORTED',
+      'Vertex 原生方案暂不支持服务端联机模型，请选用 OpenAI 兼容或 Claude 方案'
+    );
+  }
   if (backend === 'claude' || backend === 'anthropic') {
     return Object.freeze({
       backend,

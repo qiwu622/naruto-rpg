@@ -1,4 +1,4 @@
-import { aiClient, isTavernEnv, normalizeApiBaseUrl } from '../core/ai-client.js';
+import { aiClient, DEFAULT_VERTEX_API_URL, isTavernEnv, normalizeApiBaseUrl } from '../core/ai-client.js';
 import { eventBus } from '../core/event-bus.js';
 import { stateManager } from '../core/state-manager.js';
 import { escAttr } from '../utils/format.js';
@@ -56,13 +56,32 @@ export class ApiConfigForm extends HTMLElement {
     const root = this.shadowRoot;
     const backend = root.querySelector('#settings-api-backend')?.value;
     const select = root.querySelector('#settings-api-adaptation');
-    const unsupported = ['tavern', 'claude'].includes(backend);
+    const unsupported = ['tavern', 'claude', 'vertex'].includes(backend);
     if (select) {
       select.disabled = unsupported;
       refreshCustomSelect(select);
     }
     const panel = root.querySelector('#settings-deepseek-options');
     if (panel) panel.hidden = unsupported || select?.value !== 'deepseek';
+
+    const urlInput = root.querySelector('#settings-api-url');
+    if (urlInput) {
+      if (backend === 'vertex') {
+        urlInput.placeholder = DEFAULT_VERTEX_API_URL;
+      } else if (backend === 'claude') {
+        urlInput.placeholder = 'https://api.anthropic.com/v1';
+      } else if (backend === 'deepseek') {
+        urlInput.placeholder = DEEPSEEK_URL;
+      } else {
+        urlInput.placeholder = 'https://api.openai.com/v1';
+      }
+    }
+    const modelStatus = root.querySelector('#settings-model-status');
+    if (modelStatus && !modelStatus.dataset.fetched) {
+      modelStatus.textContent = backend === 'vertex'
+        ? 'Vertex / Gemini 兼容：支持 Vertex Express、区域端点、Gemini API 或 Vertex 中转站（请求 /models/{model}:streamGenerateContent）。'
+        : '从当前 API 地址读取 /models 列表。';
+    }
   }
 
   _render() {
@@ -206,7 +225,7 @@ export class ApiConfigForm extends HTMLElement {
         <div class="settings-row">
           <label for="settings-api-url">API 地址</label>
           <input class="settings-input" id="settings-api-url" value="${this._escAttr(config.apiUrl || 'https://api.openai.com/v1')}" placeholder="https://api.openai.com/v1" autocomplete="off" autocapitalize="off" spellcheck="false" />
-          ${!this._showAdvanced ? '<div class="settings-hint">支持 OpenAI / Anthropic / DeepSeek / 自定义兼容 API</div>' : ''}
+          ${!this._showAdvanced ? '<div class="settings-hint">支持 OpenAI / Anthropic / Vertex / DeepSeek / 自定义兼容 API</div>' : ''}
         </div>
         <div class="settings-row">
           <label for="settings-api-key">API Key (免密模型可留空)</label>
@@ -227,6 +246,7 @@ export class ApiConfigForm extends HTMLElement {
             ${isTavernEnv ? this._option('tavern', '🍺 酒馆模型 (推荐)', backend) : ''}
             ${this._option('openai', 'OpenAI 兼容', backend)}
             ${this._option('claude', 'Claude / Anthropic', backend)}
+            ${this._option('vertex', 'Vertex / Gemini 兼容', backend)}
             ${this._option('deepseek', 'DeepSeek', backend)}
             ${this._option('custom', '自定义兼容', backend)}
           </select>
@@ -237,7 +257,7 @@ export class ApiConfigForm extends HTMLElement {
             ${this._option('standard', '通用兼容', config.adaptationMode || 'standard')}
             ${this._option('deepseek', 'DeepSeek 专用 · 缓存优化', config.adaptationMode)}
           </select>
-          <div class="settings-hint">DeepSeek 官方或兼容中转可选择专用模式；Claude 与酒馆沿用各自协议。</div>
+          <div class="settings-hint">DeepSeek 官方或兼容中转可选择专用模式；Claude、Vertex 与酒馆沿用各自协议。</div>
         </div>
         <div class="settings-subcard" id="settings-deepseek-options" hidden>
           <div class="settings-row">
@@ -559,7 +579,7 @@ export class ApiConfigForm extends HTMLElement {
     const model = root.querySelector('#settings-api-model')?.value.trim();
     const backend = root.querySelector('#settings-api-backend')?.value;
     const preservedOptionalConfig = {
-      adaptationMode: ['claude', 'tavern'].includes(backend) ? 'standard' : (root.querySelector('#settings-api-adaptation')?.value || 'standard'),
+      adaptationMode: ['claude', 'tavern', 'vertex'].includes(backend) ? 'standard' : (root.querySelector('#settings-api-adaptation')?.value || 'standard'),
       deepseekThinking: root.querySelector('#settings-deepseek-thinking')?.value || 'disabled',
       variableUpdater: this._config.variableUpdater,
       narrativeReview: this._config.narrativeReview,
@@ -580,6 +600,7 @@ export class ApiConfigForm extends HTMLElement {
     let finalApiUrl = normalizeApiBaseUrl(apiUrl, backend);
     if (backend === 'deepseek' && !apiUrl) finalApiUrl = 'https://api.deepseek.com/v1';
     if (backend === 'claude' && !apiUrl) finalApiUrl = 'https://api.anthropic.com/v1';
+    if (backend === 'vertex' && !apiUrl) finalApiUrl = DEFAULT_VERTEX_API_URL;
 
     const disableStreaming = root.querySelector('#settings-disable-streaming')?.checked || false;
     const config = { apiUrl: finalApiUrl, apiKey, model, backend, disableStreaming, ...preservedOptionalConfig };
