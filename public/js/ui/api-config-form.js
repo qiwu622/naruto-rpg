@@ -79,7 +79,7 @@ export class ApiConfigForm extends HTMLElement {
     const modelStatus = root.querySelector('#settings-model-status');
     if (modelStatus && !modelStatus.dataset.fetched) {
       modelStatus.textContent = backend === 'vertex'
-        ? 'Vertex / Gemini 兼容：支持 Vertex Express、区域端点、Gemini API 或 Vertex 中转站（请求 /models/{model}:streamGenerateContent）。'
+        ? 'Vertex / Gemini 兼容（对齐酒馆格式）：反代站直接填域名（自动补 /v1/publishers/google/models/... 并走 Bearer）；官方 Vertex / Gemini 走 x-goog-api-key 并自动关闭安全拦截。'
         : '从当前 API 地址读取 /models 列表。';
     }
   }

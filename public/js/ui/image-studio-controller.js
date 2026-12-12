@@ -133,7 +133,18 @@ export function deriveImageApiKeyHeader(value = {}) {
   if (allowed) return allowed;
   const backend = String(config.backend || '').trim().toLowerCase();
   if (backend === 'claude' || backend === 'anthropic') return 'x-api-key';
-  if (backend === 'vertex') return /^ya29\./.test(String(config.apiKey || '').trim()) ? 'Authorization' : 'x-goog-api-key';
+  if (backend === 'vertex') {
+    const key = String(config.apiKey || '').trim();
+    if (/^ya29\./.test(key)) return 'Authorization';
+    const rawUrl = String(config.apiUrl || '').trim();
+    if (!rawUrl) return 'x-goog-api-key';
+    try {
+      const host = new URL(rawUrl).hostname.toLowerCase();
+      return (host === 'googleapis.com' || host.endsWith('.googleapis.com')) ? 'x-goog-api-key' : 'Authorization';
+    } catch {
+      return 'Authorization';
+    }
+  }
   return 'Authorization';
 }
 

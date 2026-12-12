@@ -76,24 +76,96 @@ export function isLocalNetworkApiUrl(value) {
 
 export const DEFAULT_VERTEX_API_URL = 'https://aiplatform.googleapis.com/v1/publishers/google';
 
+// 与 SillyTavern (src/constants.js) 对齐的安全阈值配置
+const GEMINI_SAFETY_SETTINGS = Object.freeze([
+  { category: 'HARM_CATEGORY_HARASSMENT', threshold: 'OFF' },
+  { category: 'HARM_CATEGORY_HATE_SPEECH', threshold: 'OFF' },
+  { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'OFF' },
+  { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'OFF' },
+  { category: 'HARM_CATEGORY_CIVIC_INTEGRITY', threshold: 'OFF' }
+]);
+
+const VERTEX_EXTRA_SAFETY_SETTINGS = Object.freeze([
+  { category: 'HARM_CATEGORY_IMAGE_HATE', threshold: 'OFF' },
+  { category: 'HARM_CATEGORY_IMAGE_DANGEROUS_CONTENT', threshold: 'OFF' },
+  { category: 'HARM_CATEGORY_IMAGE_HARASSMENT', threshold: 'OFF' },
+  { category: 'HARM_CATEGORY_IMAGE_SEXUALLY_EXPLICIT', threshold: 'OFF' },
+  { category: 'HARM_CATEGORY_JAILBREAK', threshold: 'OFF' }
+]);
+
+function isGoogleOfficialHost(url) {
+  try {
+    const hostname = new URL(url).hostname.toLowerCase();
+    return hostname === 'googleapis.com' || hostname.endsWith('.googleapis.com');
+  } catch {
+    return false;
+  }
+}
+
+function isGeminiStudioHost(url) {
+  try {
+    return new URL(url).hostname.toLowerCase() === 'generativelanguage.googleapis.com';
+  } catch {
+    return false;
+  }
+}
+
 export function normalizeVertexModelId(model) {
   return String(model || '').trim().replace(/^(?:publishers\/google\/)?models\//i, '');
 }
 
-export function resolveVertexKeyHeader(apiKey) {
-  return /^ya29\./.test(String(apiKey || '').trim()) ? 'Authorization' : 'x-goog-api-key';
+/**
+ * 与 SillyTavern Vertex AI 对齐的鉴权头选择：
+ * - Google 官方域名（aiplatform / generativelanguage）：普通 Key 用 x-goog-api-key，ya29. OAuth Token 用 Authorization: Bearer
+ * - 第三方 Vertex 反代站（酒馆 reverse_proxy 模式）：用 Authorization: Bearer
+ */
+export function resolveVertexKeyHeader(apiKey, apiUrl = '') {
+  const key = String(apiKey || '').trim();
+  if (/^ya29\./.test(key)) return 'Authorization';
+  const target = String(apiUrl || '').trim();
+  if (!target || isGoogleOfficialHost(target)) return 'x-goog-api-key';
+  return 'Authorization';
+}
+
+/**
+ * 与 SillyTavern Vertex AI 对齐的模型基础路径解析：
+ * - 裸域名或反代前缀（如 https://proxy.example.com 或 https://proxy.example.com/vertex）
+ *   自动补全 /v1/publishers/google（与酒馆 reverse_proxy 路由完全一致）
+ * - 以 /v1 结尾但未含 /publishers/ 的路径自动补全 /publishers/google
+ * - 已含 /publishers/（官方 Express / Regional）或以 /v1beta / /v1alpha 结尾（Gemini Studio / 中转）保持原样
+ */
+export function resolveVertexModelsBaseUrl(baseUrl) {
+  const normalized = normalizeApiBaseUrl(baseUrl || DEFAULT_VERTEX_API_URL, 'vertex') || DEFAULT_VERTEX_API_URL;
+  let parsed;
+  try { parsed = new URL(normalized); } catch { return normalized; }
+
+  const pathname = parsed.pathname.replace(/\/+$/, '');
+  const lowerPath = pathname.toLowerCase();
+  if (/\/publishers\/[^/]+$/i.test(pathname) || /\/v1(?:beta|alpha)\d*$/i.test(lowerPath)) {
+    return normalized;
+  }
+  if (isGeminiStudioHost(normalized)) {
+    parsed.pathname = pathname ? `${pathname}/v1beta` : '/v1beta';
+    return parsed.toString().replace(/\/$/, '');
+  }
+  if (lowerPath.endsWith('/v1')) {
+    parsed.pathname = `${pathname}/publishers/google`;
+    return parsed.toString().replace(/\/$/, '');
+  }
+  parsed.pathname = `${pathname}/v1/publishers/google`;
+  return parsed.toString().replace(/\/$/, '');
 }
 
 export function buildVertexEndpointUrl(baseUrl, model, stream = false) {
-  const normalizedBase = normalizeApiBaseUrl(baseUrl || DEFAULT_VERTEX_API_URL, 'vertex') || DEFAULT_VERTEX_API_URL;
+  const modelsBase = resolveVertexModelsBaseUrl(baseUrl);
   const cleanModel = normalizeVertexModelId(model);
   if (!cleanModel) {
     throw new Error('Vertex 模型名称不能为空');
   }
   const encodedModel = encodeURIComponent(cleanModel);
   return stream
-    ? `${normalizedBase}/models/${encodedModel}:streamGenerateContent?alt=sse`
-    : `${normalizedBase}/models/${encodedModel}:generateContent`;
+    ? `${modelsBase}/models/${encodedModel}:streamGenerateContent?alt=sse`
+    : `${modelsBase}/models/${encodedModel}:generateContent`;
 }
 
 export function normalizeApiBaseUrl(value, backend = 'openai') {
@@ -434,6 +506,8 @@ export function buildVertexPayload(messages, options = {}) {
   const systemText = systemParts.join('\n\n');
   if (contents.length === 0 && systemText) {
     contents.push({ role: 'user', parts: [{ text: systemText }] });
+  } else if (contents.length > 0 && contents[0].role === 'model') {
+    contents.unshift({ role: 'user', parts: [{ text: '继续' }] });
   }
 
   const generationConfig = {
@@ -444,7 +518,11 @@ export function buildVertexPayload(messages, options = {}) {
     generationConfig.maxOutputTokens = options.max_tokens ?? 4096;
   }
 
-  const body = { contents, generationConfig };
+  const safetySettings = isGeminiStudioHost(options.apiUrl || '')
+    ? GEMINI_SAFETY_SETTINGS.map(item => ({ ...item }))
+    : [...GEMINI_SAFETY_SETTINGS, ...VERTEX_EXTRA_SAFETY_SETTINGS].map(item => ({ ...item }));
+
+  const body = { contents, safetySettings, generationConfig };
   if (systemText) {
     body.systemInstruction = { parts: [{ text: systemText }] };
   }
@@ -1251,14 +1329,14 @@ class VertexAdapter extends AIAdapter {
     const abortScope = createRequestAbortScope(options.signal);
     try {
       const targetUrl = buildVertexEndpointUrl(this.apiUrl, this.model, false);
-      const body = buildVertexPayload(messages, options);
+      const body = buildVertexPayload(messages, { ...options, apiUrl: targetUrl });
       const response = await this._fetch('/api/ai-proxy', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'x-target-url': targetUrl,
           'x-user-api-key': this.apiKey,
-          'x-api-key-header': resolveVertexKeyHeader(this.apiKey),
+          'x-api-key-header': resolveVertexKeyHeader(this.apiKey, targetUrl),
           'x-proxy-purpose': resolveProxyPurpose(options)
         },
         body: JSON.stringify(body),
@@ -1295,7 +1373,7 @@ class VertexAdapter extends AIAdapter {
         let fullContent = '';
         try {
           const targetUrl = buildVertexEndpointUrl(this.apiUrl, this.model, true);
-          const body = buildVertexPayload(messages, options);
+          const body = buildVertexPayload(messages, { ...options, apiUrl: targetUrl });
           const response = await this._fetch('/api/ai-proxy', {
             method: 'POST',
             headers: {
@@ -1303,7 +1381,7 @@ class VertexAdapter extends AIAdapter {
               'Accept': 'text/event-stream',
               'x-target-url': targetUrl,
               'x-user-api-key': this.apiKey,
-              'x-api-key-header': resolveVertexKeyHeader(this.apiKey),
+              'x-api-key-header': resolveVertexKeyHeader(this.apiKey, targetUrl),
               'x-proxy-purpose': resolveProxyPurpose(options)
             },
             body: JSON.stringify(body),
@@ -1397,13 +1475,13 @@ class VertexAdapter extends AIAdapter {
   }
 
   static async listModels(config) {
-    const apiUrl = normalizeApiBaseUrl(config.apiUrl || DEFAULT_VERTEX_API_URL, 'vertex') || DEFAULT_VERTEX_API_URL;
+    const modelsBase = resolveVertexModelsBaseUrl(config.apiUrl || DEFAULT_VERTEX_API_URL);
     const response = await new AIAdapter()._fetch('/api/ai-proxy', {
       method: 'GET',
       headers: {
-        'x-target-url': `${apiUrl}/models`,
+        'x-target-url': `${modelsBase}/models`,
         'x-user-api-key': config.apiKey || '',
-        'x-api-key-header': resolveVertexKeyHeader(config.apiKey)
+        'x-api-key-header': resolveVertexKeyHeader(config.apiKey, modelsBase)
       }
     });
     if (!response.ok) {
@@ -1527,7 +1605,7 @@ export class AIClient {
     const targetUrl = this._buildApiUrl(stream);
     const apiKeyHeader = isClaude
       ? 'x-api-key'
-      : (isVertex ? resolveVertexKeyHeader(config.apiKey) : 'Authorization');
+      : (isVertex ? resolveVertexKeyHeader(config.apiKey, targetUrl) : 'Authorization');
     const requestController = new AbortController();
     const parentSignal = options.signal;
     const abortFromParent = () => {
@@ -1553,7 +1631,7 @@ export class AIClient {
 
     let body;
     if (isVertex) {
-      body = buildVertexPayload(messages, options);
+      body = buildVertexPayload(messages, { ...options, apiUrl: targetUrl });
     } else {
       const converted = isClaude && typeof this.adapter?._convertMessages === 'function'
         ? this.adapter._convertMessages(messages)

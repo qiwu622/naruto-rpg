@@ -8,7 +8,8 @@ import {
   extractVertexUsage,
   normalizeApiBaseUrl,
   normalizeVertexModelId,
-  resolveVertexKeyHeader
+  resolveVertexKeyHeader,
+  resolveVertexModelsBaseUrl
 } from '../js/core/ai-client.js';
 import { eventBus } from '../js/core/event-bus.js';
 import { isDeepSeekMode, readTokenUsage } from '../js/core/deepseek-mode.js';
@@ -42,17 +43,41 @@ await test('Vertex URL normalization and endpoint construction cover Express, Re
     buildVertexEndpointUrl('', 'models/gemini-2.5-pro', false),
     `${DEFAULT_VERTEX_API_URL}/models/gemini-2.5-pro:generateContent`
   );
+  // 酒馆反代模式：裸域名 / 自定义前缀自动补全 /v1/publishers/google
+  assert.equal(
+    resolveVertexModelsBaseUrl('https://vertex-proxy.example.com'),
+    'https://vertex-proxy.example.com/v1/publishers/google'
+  );
+  assert.equal(
+    resolveVertexModelsBaseUrl('https://vertex-proxy.example.com/vertex'),
+    'https://vertex-proxy.example.com/vertex/v1/publishers/google'
+  );
+  assert.equal(
+    resolveVertexModelsBaseUrl('https://vertex-proxy.example.com/v1'),
+    'https://vertex-proxy.example.com/v1/publishers/google'
+  );
+  assert.equal(
+    buildVertexEndpointUrl('https://vertex-proxy.example.com', 'gemini-2.5-pro', true),
+    'https://vertex-proxy.example.com/v1/publishers/google/models/gemini-2.5-pro:streamGenerateContent?alt=sse'
+  );
+  // Gemini AI Studio / v1beta 保持原样
   assert.equal(
     buildVertexEndpointUrl('https://relay.example.com/v1beta', 'gemini-2.5-pro', true),
     'https://relay.example.com/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse'
   );
+  assert.equal(
+    resolveVertexModelsBaseUrl('https://generativelanguage.googleapis.com'),
+    'https://generativelanguage.googleapis.com/v1beta'
+  );
 });
 
-await test('Vertex key header uses x-goog-api-key for API keys and Authorization for OAuth ya29 tokens', () => {
-  assert.equal(resolveVertexKeyHeader('AQ.Ab8RN6-example'), 'x-goog-api-key');
-  assert.equal(resolveVertexKeyHeader('AIzaSy-example'), 'x-goog-api-key');
-  assert.equal(resolveVertexKeyHeader('ya29.a0AfH6SM-example'), 'Authorization');
-  assert.equal(deriveImageApiKeyHeader({ backend: 'vertex', apiKey: 'AIzaSy-test' }), 'x-goog-api-key');
+await test('Vertex key header matches SillyTavern: Bearer for reverse proxies & OAuth, x-goog-api-key for Google official endpoints', () => {
+  assert.equal(resolveVertexKeyHeader('AQ.Ab8RN6-example', 'https://aiplatform.googleapis.com/v1/publishers/google'), 'x-goog-api-key');
+  assert.equal(resolveVertexKeyHeader('AIzaSy-example', 'https://generativelanguage.googleapis.com/v1beta'), 'x-goog-api-key');
+  assert.equal(resolveVertexKeyHeader('ya29.a0AfH6SM-example', 'https://us-central1-aiplatform.googleapis.com/v1'), 'Authorization');
+  assert.equal(resolveVertexKeyHeader('proxy-pass-123', 'https://vertex-proxy.example.com'), 'Authorization');
+  assert.equal(deriveImageApiKeyHeader({ backend: 'vertex', apiKey: 'AIzaSy-test', apiUrl: 'https://aiplatform.googleapis.com/v1/publishers/google' }), 'x-goog-api-key');
+  assert.equal(deriveImageApiKeyHeader({ backend: 'vertex', apiKey: 'proxy-pass', apiUrl: 'https://vertex-proxy.example.com' }), 'Authorization');
   assert.equal(deriveImageApiKeyHeader({ backend: 'vertex', apiKey: 'ya29.token' }), 'Authorization');
 });
 
@@ -78,6 +103,19 @@ await test('buildVertexPayload converts systemInstruction, merges consecutive ro
     topP: 0.9,
     maxOutputTokens: 2048
   });
+  // Vertex 默认带齐 10 项 SillyTavern GEMINI_SAFETY + VERTEX_SAFETY（全 OFF）
+  assert.equal(payload.safetySettings.length, 10);
+  assert.equal(payload.safetySettings.every(item => item.threshold === 'OFF'), true);
+  assert.equal(payload.safetySettings.some(item => item.category === 'HARM_CATEGORY_JAILBREAK'), true);
+
+  // Gemini AI Studio 域名仅带 5 项 GEMINI_SAFETY
+  const studioPayload = buildVertexPayload(
+    [{ role: 'assistant', content: '开场白' }],
+    { apiUrl: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent' }
+  );
+  assert.equal(studioPayload.safetySettings.length, 5);
+  assert.equal(studioPayload.contents[0].role, 'user');
+  assert.equal(studioPayload.contents[1].role, 'model');
 
   const agentPayload = buildVertexPayload([{ role: 'user', content: 'hi' }], { max_tokens: 0 });
   assert.equal('maxOutputTokens' in agentPayload.generationConfig, false);
