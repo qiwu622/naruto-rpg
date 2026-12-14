@@ -75,6 +75,60 @@ export function isLocalNetworkApiUrl(value) {
 }
 
 export const DEFAULT_VERTEX_API_URL = 'https://aiplatform.googleapis.com/v1/publishers/google';
+export const DEFAULT_GEMINI_STUDIO_API_URL = 'https://generativelanguage.googleapis.com/v1beta';
+
+export const VERTEX_REGIONS = Object.freeze([
+  'global',
+  'us-central1',
+  'us-east1',
+  'us-east4',
+  'us-east5',
+  'us-west1',
+  'europe-west1',
+  'europe-west4',
+  'asia-northeast1',
+  'asia-southeast1'
+]);
+
+export function buildVertexOfficialBaseUrl(region = 'global', projectId = '') {
+  const cleanRegion = String(region || 'global').trim() || 'global';
+  const cleanProject = String(projectId || '').trim();
+  if (cleanProject) {
+    return `https://aiplatform.googleapis.com/v1/projects/${encodeURIComponent(cleanProject)}/locations/${encodeURIComponent(cleanRegion)}/publishers/google`;
+  }
+  const host = cleanRegion === 'global'
+    ? 'https://aiplatform.googleapis.com'
+    : `https://${cleanRegion}-aiplatform.googleapis.com`;
+  return `${host}/v1/publishers/google`;
+}
+
+export function parseVertexUrlSettings(apiUrl = '') {
+  const raw = String(apiUrl || '').trim();
+  if (!raw) return { mode: 'express', region: 'global', projectId: '' };
+  let parsed;
+  try { parsed = new URL(raw); } catch { return { mode: 'proxy', region: 'global', projectId: '' }; }
+  const host = parsed.hostname.toLowerCase();
+  if (host === 'generativelanguage.googleapis.com') {
+    return { mode: 'studio', region: 'global', projectId: '' };
+  }
+  if (host === 'aiplatform.googleapis.com' || host.endsWith('-aiplatform.googleapis.com')) {
+    const projectMatch = parsed.pathname.match(/\/projects\/([^/]+)\/locations\/([^/]+)/i);
+    if (projectMatch) {
+      return {
+        mode: 'express',
+        projectId: decodeURIComponent(projectMatch[1]),
+        region: decodeURIComponent(projectMatch[2])
+      };
+    }
+    const regionMatch = host.match(/^(.+)-aiplatform\.googleapis\.com$/i);
+    return {
+      mode: 'express',
+      region: regionMatch ? regionMatch[1] : 'global',
+      projectId: ''
+    };
+  }
+  return { mode: 'proxy', region: 'global', projectId: '' };
+}
 
 export const DEFAULT_VERTEX_MODELS = Object.freeze([
   'gemini-4-carbon',
@@ -146,15 +200,16 @@ export function normalizeVertexModelId(model) {
 }
 
 /**
- * 与 SillyTavern Vertex AI 对齐的鉴权头选择：
- * - Google 官方域名（aiplatform / generativelanguage）：普通 Key 用 x-goog-api-key，ya29. OAuth Token 用 Authorization: Bearer
- * - 第三方 Vertex 反代站（酒馆 reverse_proxy 模式）：用 Authorization: Bearer
+ * 与 SillyTavern Vertex AI 完全对齐的鉴权方式选择：
+ * - ya29. OAuth Access Token -> Authorization: Bearer
+ * - Google 官方域名（aiplatform.googleapis.com / generativelanguage.googleapis.com）-> query:key（URL ?key=...，与酒馆 Express / AI Studio 一致）
+ * - 第三方 Vertex 反代站（酒馆 reverse_proxy 模式）-> Authorization: Bearer
  */
 export function resolveVertexKeyHeader(apiKey, apiUrl = '') {
   const key = String(apiKey || '').trim();
   if (/^ya29\./.test(key)) return 'Authorization';
   const target = String(apiUrl || '').trim();
-  if (!target || isGoogleOfficialHost(target)) return 'x-goog-api-key';
+  if (!target || isGoogleOfficialHost(target)) return 'query:key';
   return 'Authorization';
 }
 
@@ -638,9 +693,19 @@ export class AIAdapter {
         const accept = h.Accept || h.accept;
         if (accept) nh.Accept = accept;
         const keyHeader = h['x-api-key-header'] || 'Authorization';
+        let fetchTargetUrl = realUrl;
         if (h['x-user-api-key']) {
-          if (keyHeader.toLowerCase() === 'authorization') {
+          const lowerKeyHeader = keyHeader.toLowerCase();
+          if (lowerKeyHeader === 'authorization') {
             nh['Authorization'] = 'Bearer ' + h['x-user-api-key'];
+          } else if (lowerKeyHeader === 'query:key') {
+            try {
+              const u = new URL(realUrl);
+              u.searchParams.set('key', h['x-user-api-key']);
+              fetchTargetUrl = u.toString();
+            } catch {
+              nh['x-goog-api-key'] = h['x-user-api-key'];
+            }
           } else {
             nh[keyHeader] = h['x-user-api-key'];
           }
@@ -648,7 +713,7 @@ export class AIAdapter {
         for (const fwd of ['anthropic-version', 'anthropic-beta']) {
           if (h[fwd]) nh[fwd] = h[fwd];
         }
-        const request = fetchAI(realUrl, { ...init, headers: nh });
+        const request = fetchAI(fetchTargetUrl, { ...init, headers: nh });
         return localTarget ? request.catch(error => {
           if (error?.name === 'AbortError' || init.signal?.aborted) {
             throw normalizeAbortError(error, init.signal);

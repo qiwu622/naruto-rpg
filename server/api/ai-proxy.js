@@ -421,8 +421,8 @@ router.all('/', asyncRoute(async (req, res) => {
   if (!proxyPolicy) {
     return res.status(400).json({ error: '不支持的代理用途 x-proxy-purpose' });
   }
-  // 白名单：仅允许标准的 API key 请求头名称
-  const ALLOWED_KEY_HEADERS = ['authorization', 'x-api-key', 'api-key', 'x-goog-api-key'];
+  // 白名单：仅允许标准的 API key 请求头名称（query:key 用于对齐 SillyTavern 的 Vertex Express / Gemini ?key= 鉴权）
+  const ALLOWED_KEY_HEADERS = ['authorization', 'x-api-key', 'api-key', 'x-goog-api-key', 'query:key'];
   if (!ALLOWED_KEY_HEADERS.includes(apiKeyHeaderName.toLowerCase())) {
     return res.status(451).json({ error: '不允许的 x-api-key-header 值' });
   }
@@ -460,10 +460,15 @@ router.all('/', asyncRoute(async (req, res) => {
       if (req.headers[key]) forwardHeaders[key] = req.headers[key];
     }
 
-    // 注入用户的 API Key（Authorization 走 Bearer 方案，其余按原样注入）
+    // 注入用户的 API Key（Authorization 走 Bearer，query:key 走 ?key= 查询参数，其余按请求头原样注入）
+    let upstreamUrl = url;
     if (apiKey) {
-      if (apiKeyHeaderName.toLowerCase() === 'authorization') {
+      const lowerHeader = apiKeyHeaderName.toLowerCase();
+      if (lowerHeader === 'authorization') {
         forwardHeaders['Authorization'] = `Bearer ${apiKey}`;
+      } else if (lowerHeader === 'query:key') {
+        upstreamUrl = new URL(url.toString());
+        upstreamUrl.searchParams.set('key', apiKey);
       } else {
         forwardHeaders[apiKeyHeaderName] = apiKey;
       }
@@ -475,7 +480,7 @@ router.all('/', asyncRoute(async (req, res) => {
     }
 
     const upstreamResponse = await requestUpstreamWithRetry(
-      () => requestUpstream(url, {
+      () => requestUpstream(upstreamUrl, {
         method: req.method,
         headers: forwardHeaders,
         body,

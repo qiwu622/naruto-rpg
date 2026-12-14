@@ -2,13 +2,16 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
   AIClient,
+  DEFAULT_GEMINI_STUDIO_API_URL,
   DEFAULT_VERTEX_API_URL,
   DEFAULT_VERTEX_MODELS,
   buildVertexEndpointUrl,
+  buildVertexOfficialBaseUrl,
   buildVertexPayload,
   extractVertexUsage,
   normalizeApiBaseUrl,
   normalizeVertexModelId,
+  parseVertexUrlSettings,
   resolveVertexKeyHeader,
   resolveVertexModelsBaseUrl
 } from '../js/core/ai-client.js';
@@ -70,11 +73,30 @@ await test('Vertex URL normalization and endpoint construction cover Express, Re
     resolveVertexModelsBaseUrl('https://generativelanguage.googleapis.com'),
     'https://generativelanguage.googleapis.com/v1beta'
   );
+  // 酒馆官方 Express URL 构造与反解析
+  assert.equal(buildVertexOfficialBaseUrl('global', ''), 'https://aiplatform.googleapis.com/v1/publishers/google');
+  assert.equal(buildVertexOfficialBaseUrl('us-central1', ''), 'https://us-central1-aiplatform.googleapis.com/v1/publishers/google');
+  assert.equal(
+    buildVertexOfficialBaseUrl('us-central1', 'my-proj'),
+    'https://aiplatform.googleapis.com/v1/projects/my-proj/locations/us-central1/publishers/google'
+  );
+  assert.deepEqual(
+    parseVertexUrlSettings('https://aiplatform.googleapis.com/v1/projects/my-proj/locations/europe-west1/publishers/google'),
+    { mode: 'express', projectId: 'my-proj', region: 'europe-west1' }
+  );
+  assert.deepEqual(
+    parseVertexUrlSettings(DEFAULT_GEMINI_STUDIO_API_URL),
+    { mode: 'studio', region: 'global', projectId: '' }
+  );
+  assert.deepEqual(
+    parseVertexUrlSettings('https://vertex-proxy.example.com'),
+    { mode: 'proxy', region: 'global', projectId: '' }
+  );
 });
 
-await test('Vertex key header matches SillyTavern: Bearer for reverse proxies & OAuth, x-goog-api-key for Google official endpoints', () => {
-  assert.equal(resolveVertexKeyHeader('AQ.Ab8RN6-example', 'https://aiplatform.googleapis.com/v1/publishers/google'), 'x-goog-api-key');
-  assert.equal(resolveVertexKeyHeader('AIzaSy-example', 'https://generativelanguage.googleapis.com/v1beta'), 'x-goog-api-key');
+await test('Vertex key header matches SillyTavern: query:key for Google official endpoints, Bearer for reverse proxies & OAuth', () => {
+  assert.equal(resolveVertexKeyHeader('AQ.Ab8RN6-example', 'https://aiplatform.googleapis.com/v1/publishers/google'), 'query:key');
+  assert.equal(resolveVertexKeyHeader('AIzaSy-example', 'https://generativelanguage.googleapis.com/v1beta'), 'query:key');
   assert.equal(resolveVertexKeyHeader('ya29.a0AfH6SM-example', 'https://us-central1-aiplatform.googleapis.com/v1'), 'Authorization');
   assert.equal(resolveVertexKeyHeader('proxy-pass-123', 'https://vertex-proxy.example.com'), 'Authorization');
   assert.equal(deriveImageApiKeyHeader({ backend: 'vertex', apiKey: 'AIzaSy-test', apiUrl: 'https://aiplatform.googleapis.com/v1/publishers/google' }), 'x-goog-api-key');
@@ -193,8 +215,8 @@ await test('Vertex direct streaming separates thought parts from visible text an
       chunk => chunks.push(chunk)
     );
 
-    assert.equal(capturedUrl, 'https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-pro:streamGenerateContent?alt=sse');
-    assert.equal(capturedHeaders['x-goog-api-key'], 'AQ.test-key');
+    assert.equal(capturedUrl, 'https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-pro:streamGenerateContent?alt=sse&key=AQ.test-key');
+    assert.equal(capturedHeaders['x-goog-api-key'], undefined);
     assert.equal(capturedHeaders.Authorization, undefined);
     assert.deepEqual(capturedBody.systemInstruction, { parts: [{ text: '你是火影旁白' }] });
     assert.equal(text, '木叶村的清晨薄雾未散。');
@@ -339,6 +361,7 @@ await test('Vertex is excluded from DeepSeek mode, rejected cleanly by multiplay
   );
   const proxySource = fs.readFileSync(new URL('../server/api/ai-proxy.js', import.meta.url), 'utf8');
   assert.match(proxySource, /ALLOWED_KEY_HEADERS\s*=\s*\[[^\]]*'x-goog-api-key'/);
+  assert.match(proxySource, /ALLOWED_KEY_HEADERS\s*=\s*\[[^\]]*'query:key'/);
 });
 
 console.log(`ALL ${passed} VERTEX API REGRESSION TESTS PASSED`);

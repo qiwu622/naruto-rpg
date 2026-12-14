@@ -1,4 +1,14 @@
-import { aiClient, DEFAULT_VERTEX_API_URL, DEFAULT_VERTEX_MODELS, isTavernEnv, normalizeApiBaseUrl } from '../core/ai-client.js';
+import {
+  aiClient,
+  buildVertexOfficialBaseUrl,
+  DEFAULT_GEMINI_STUDIO_API_URL,
+  DEFAULT_VERTEX_API_URL,
+  DEFAULT_VERTEX_MODELS,
+  isTavernEnv,
+  normalizeApiBaseUrl,
+  parseVertexUrlSettings,
+  VERTEX_REGIONS
+} from '../core/ai-client.js';
 import { eventBus } from '../core/event-bus.js';
 import { stateManager } from '../core/state-manager.js';
 import { escAttr } from '../utils/format.js';
@@ -52,7 +62,81 @@ export class ApiConfigForm extends HTMLElement {
     if (node) node.textContent = getLastAIUsageReport() || '尚无用量报告。生成后显示 API 返回的输入、输出、思考和缓存用量。';
   }
 
-  _syncAdaptationControls() {
+  _syncVertexPanelFromUrl(apiUrl) {
+    const root = this.shadowRoot;
+    const parsed = parseVertexUrlSettings(apiUrl);
+    const modeSelect = root.querySelector('#settings-vertex-mode');
+    const regionSelect = root.querySelector('#settings-vertex-region');
+    const projectInput = root.querySelector('#settings-vertex-project-id');
+    if (modeSelect) {
+      modeSelect.value = parsed.mode;
+      refreshCustomSelect(modeSelect);
+    }
+    if (regionSelect) {
+      regionSelect.value = VERTEX_REGIONS.includes(parsed.region) ? parsed.region : 'global';
+      refreshCustomSelect(regionSelect);
+    }
+    if (projectInput) {
+      projectInput.value = parsed.projectId || '';
+    }
+  }
+
+  _syncVertexGuide() {
+    const root = this.shadowRoot;
+    const mode = root.querySelector('#settings-vertex-mode')?.value || 'express';
+    const expressFields = root.querySelector('#settings-vertex-express-fields');
+    const guide = root.querySelector('#settings-vertex-guide');
+    const urlInput = root.querySelector('#settings-api-url');
+    const keyInput = root.querySelector('#settings-api-key');
+    if (expressFields) expressFields.hidden = mode !== 'express';
+    if (guide) {
+      if (mode === 'express') {
+        guide.textContent = '对齐酒馆 Vertex Express 模式：API 地址已按上方区域自动生成（Gemini 4 / 3.x 推荐选 global，传统模型可选 us-central1），只需填入 Vertex API Key（?key= 鉴权）并选模型即可。若选非默认区域报 404，可补填 Project ID。';
+      } else if (mode === 'studio') {
+        guide.textContent = '对齐酒馆 Google AI Studio 模式：API 地址已自动填为 generativelanguage.googleapis.com/v1beta，只需填入 AI Studio 的 AIza... 密钥（?key= 鉴权）并选模型。';
+      } else {
+        guide.textContent = '对齐酒馆 Vertex 反代模式：在上方 API 地址填入反代域名（如 https://你的反代域名），会自动补全 /v1/publishers/google/models/{模型}:streamGenerateContent，API Key 走 Authorization: Bearer。';
+      }
+    }
+    if (urlInput) {
+      urlInput.placeholder = mode === 'studio'
+        ? DEFAULT_GEMINI_STUDIO_API_URL
+        : (mode === 'proxy' ? 'https://你的Vertex反代域名' : DEFAULT_VERTEX_API_URL);
+    }
+    if (keyInput) {
+      keyInput.placeholder = mode === 'express'
+        ? '填入 Google Cloud Vertex Express API Key'
+        : (mode === 'studio' ? '填入 Google AI Studio Key (AIza...)' : '填入反代密码 / API Key');
+    }
+  }
+
+  _applyVertexOptionsToUrl() {
+    const root = this.shadowRoot;
+    const backend = root.querySelector('#settings-api-backend')?.value;
+    if (backend !== 'vertex') return;
+    const mode = root.querySelector('#settings-vertex-mode')?.value || 'express';
+    const region = root.querySelector('#settings-vertex-region')?.value || 'global';
+    const projectId = root.querySelector('#settings-vertex-project-id')?.value.trim() || '';
+    const urlInput = root.querySelector('#settings-api-url');
+    if (!urlInput) return;
+
+    if (mode === 'express') {
+      urlInput.value = buildVertexOfficialBaseUrl(region, projectId);
+      urlInput.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+    } else if (mode === 'studio') {
+      urlInput.value = DEFAULT_GEMINI_STUDIO_API_URL;
+      urlInput.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+    } else if (mode === 'proxy') {
+      const current = urlInput.value.trim();
+      if (!current || /googleapis\.com|api\.openai\.com|api\.anthropic\.com|api\.deepseek\.com/i.test(current)) {
+        urlInput.value = '';
+        urlInput.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+      }
+    }
+    this._syncVertexGuide();
+  }
+
+  _syncAdaptationControls({ fromBackendChange = false } = {}) {
     const root = this.shadowRoot;
     const backend = root.querySelector('#settings-api-backend')?.value;
     const select = root.querySelector('#settings-api-adaptation');
@@ -64,16 +148,33 @@ export class ApiConfigForm extends HTMLElement {
     const panel = root.querySelector('#settings-deepseek-options');
     if (panel) panel.hidden = unsupported || select?.value !== 'deepseek';
 
+    const vertexPanel = root.querySelector('#settings-vertex-options');
+    if (vertexPanel) vertexPanel.hidden = backend !== 'vertex';
+
     const urlInput = root.querySelector('#settings-api-url');
+    const keyInput = root.querySelector('#settings-api-key');
     if (urlInput) {
       if (backend === 'vertex') {
-        urlInput.placeholder = DEFAULT_VERTEX_API_URL;
-      } else if (backend === 'claude') {
-        urlInput.placeholder = 'https://api.anthropic.com/v1';
-      } else if (backend === 'deepseek') {
-        urlInput.placeholder = DEEPSEEK_URL;
+        const currentUrl = urlInput.value.trim();
+        if (fromBackendChange && (!currentUrl || /api\.openai\.com|api\.anthropic\.com|api\.deepseek\.com/i.test(currentUrl))) {
+          const modeSelect = root.querySelector('#settings-vertex-mode');
+          if (modeSelect) {
+            modeSelect.value = 'express';
+            refreshCustomSelect(modeSelect);
+          }
+          this._applyVertexOptionsToUrl();
+        } else {
+          this._syncVertexGuide();
+        }
       } else {
-        urlInput.placeholder = 'https://api.openai.com/v1';
+        if (keyInput) keyInput.placeholder = '输入密钥 (免密模型可留空)';
+        if (backend === 'claude') {
+          urlInput.placeholder = 'https://api.anthropic.com/v1';
+        } else if (backend === 'deepseek') {
+          urlInput.placeholder = DEEPSEEK_URL;
+        } else {
+          urlInput.placeholder = 'https://api.openai.com/v1';
+        }
       }
     }
     const modelInput = root.querySelector('#settings-api-model');
@@ -88,7 +189,7 @@ export class ApiConfigForm extends HTMLElement {
         this._populateModelList(modelList, DEFAULT_VERTEX_MODELS, modelInput, modelStatus, {
           open: false,
           preset: 'vertex',
-          statusText: 'Vertex / Gemini 兼容（对齐酒馆格式）：已内置常用模型，点击模型框或「读取模型」即可切换，也可手动输入。'
+          statusText: '已内置 Gemini 4 / 3.x / 2.5 常用模型，点击模型框或「读取模型」直接选，也可手动输入。'
         });
       }
     } else {
@@ -150,6 +251,8 @@ export class ApiConfigForm extends HTMLElement {
   _render() {
     const config = this._config;
     const backend = config.backend || 'openai';
+    const vertexParsed = parseVertexUrlSettings(backend === 'vertex' ? config.apiUrl : '');
+    const vertexRegion = VERTEX_REGIONS.includes(vertexParsed.region) ? vertexParsed.region : 'global';
     
     this.shadowRoot.innerHTML = `
       <style>
@@ -314,6 +417,38 @@ export class ApiConfigForm extends HTMLElement {
             ${this._option('custom', '自定义兼容', backend)}
           </select>
         </div>
+        <div class="settings-subcard" id="settings-vertex-options" ${backend === 'vertex' ? '' : 'hidden'}>
+          <div class="settings-row">
+            <label for="settings-vertex-mode">Vertex 连接方式（对齐酒馆）</label>
+            <select class="settings-select" id="settings-vertex-mode">
+              ${this._option('express', 'Vertex AI Express（官方 API Key）', vertexParsed.mode)}
+              ${this._option('proxy', 'Vertex 反代 / 中转站（酒馆同款）', vertexParsed.mode)}
+              ${this._option('studio', 'Google AI Studio（Gemini API Key）', vertexParsed.mode)}
+            </select>
+          </div>
+          <div id="settings-vertex-express-fields" ${vertexParsed.mode === 'express' ? '' : 'hidden'}>
+            <div class="settings-row" style="margin-bottom: 12px;">
+              <label for="settings-vertex-region">区域（Region）</label>
+              <select class="settings-select" id="settings-vertex-region">
+                ${this._option('global', 'global（推荐 · 支持 Gemini 4 / 3.x）', vertexRegion)}
+                ${this._option('us-central1', 'us-central1（美中默认区）', vertexRegion)}
+                ${this._option('us-east1', 'us-east1', vertexRegion)}
+                ${this._option('us-east4', 'us-east4', vertexRegion)}
+                ${this._option('us-east5', 'us-east5', vertexRegion)}
+                ${this._option('us-west1', 'us-west1', vertexRegion)}
+                ${this._option('europe-west1', 'europe-west1', vertexRegion)}
+                ${this._option('europe-west4', 'europe-west4', vertexRegion)}
+                ${this._option('asia-northeast1', 'asia-northeast1（东京）', vertexRegion)}
+                ${this._option('asia-southeast1', 'asia-southeast1（新加坡）', vertexRegion)}
+              </select>
+            </div>
+            <div class="settings-row">
+              <label for="settings-vertex-project-id">Project ID（选填）</label>
+              <input class="settings-input" id="settings-vertex-project-id" value="${this._escAttr(vertexParsed.projectId || '')}" placeholder="选填，仅使用非默认区域或遇到 404 时填写" autocomplete="off" autocapitalize="off" spellcheck="false" />
+            </div>
+          </div>
+          <div class="settings-hint" id="settings-vertex-guide"></div>
+        </div>
         <div class="settings-row">
           <label for="settings-api-adaptation">适配模式</label>
           <select class="settings-select" id="settings-api-adaptation">
@@ -360,8 +495,11 @@ export class ApiConfigForm extends HTMLElement {
   }
 
   _bindEvents() {
-    this.shadowRoot.querySelector('#settings-api-backend')?.addEventListener('change', () => this._syncAdaptationControls());
+    this.shadowRoot.querySelector('#settings-api-backend')?.addEventListener('change', () => this._syncAdaptationControls({ fromBackendChange: true }));
     this.shadowRoot.querySelector('#settings-api-adaptation')?.addEventListener('change', () => this._syncAdaptationControls());
+    this.shadowRoot.querySelector('#settings-vertex-mode')?.addEventListener('change', () => this._applyVertexOptionsToUrl());
+    this.shadowRoot.querySelector('#settings-vertex-region')?.addEventListener('change', () => this._applyVertexOptionsToUrl());
+    this.shadowRoot.querySelector('#settings-vertex-project-id')?.addEventListener('input', () => this._applyVertexOptionsToUrl());
     this.shadowRoot.querySelector('#settings-deepseek-official')?.addEventListener('click', () => {
       this.shadowRoot.querySelector('#settings-api-url').value = DEEPSEEK_URL;
       this.shadowRoot.querySelector('#settings-api-model').value = DEEPSEEK_MODEL;
@@ -588,6 +726,9 @@ export class ApiConfigForm extends HTMLElement {
     if (backend) {
       backend.value = config.backend || 'openai';
       refreshCustomSelect(backend);
+    }
+    if ((config.backend || 'openai') === 'vertex') {
+      this._syncVertexPanelFromUrl(config.apiUrl || '');
     }
     if (streaming) streaming.checked = Boolean(config.disableStreaming);
     for (const [selector, value] of [
