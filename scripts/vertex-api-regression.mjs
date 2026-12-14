@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import {
   AIClient,
@@ -8,13 +9,20 @@ import {
   buildVertexEndpointUrl,
   buildVertexOfficialBaseUrl,
   buildVertexPayload,
+  encodeVertexServiceAccountHeader,
   extractVertexUsage,
   normalizeApiBaseUrl,
   normalizeVertexModelId,
+  parseVertexServiceAccount,
   parseVertexUrlSettings,
   resolveVertexKeyHeader,
   resolveVertexModelsBaseUrl
 } from '../js/core/ai-client.js';
+import {
+  createVertexServiceAccountJwt,
+  exchangeVertexServiceAccountToken,
+  parseVertexServiceAccountJson
+} from '../server/api/ai-proxy.js';
 import { eventBus } from '../js/core/event-bus.js';
 import { isDeepSeekMode, readTokenUsage } from '../js/core/deepseek-mode.js';
 import { deriveImageApiKeyHeader } from '../js/ui/image-studio-controller.js';
@@ -362,6 +370,65 @@ await test('Vertex is excluded from DeepSeek mode, rejected cleanly by multiplay
   const proxySource = fs.readFileSync(new URL('../server/api/ai-proxy.js', import.meta.url), 'utf8');
   assert.match(proxySource, /ALLOWED_KEY_HEADERS\s*=\s*\[[^\]]*'x-goog-api-key'/);
   assert.match(proxySource, /ALLOWED_KEY_HEADERS\s*=\s*\[[^\]]*'query:key'/);
+  assert.match(proxySource, /ALLOWED_KEY_HEADERS\s*=\s*\[[^\]]*'vertex-sa-json'/);
+});
+
+await test('Vertex Full Version Service Account JSON parses, signs RS256 JWT, exchanges OAuth2 token with cache, and builds project endpoint', async () => {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' }
+  });
+  const saJson = JSON.stringify({
+    type: 'service_account',
+    project_id: 'konoha-vertex-123',
+    private_key_id: 'kid-test-1',
+    private_key: privateKey,
+    client_email: 'naruto@konoha-vertex-123.iam.gserviceaccount.com'
+  });
+
+  // 前端解析、识别 mode=full、URL 自动补齐 project_id 与 Base64 编码
+  const frontSa = parseVertexServiceAccount(saJson);
+  assert.equal(frontSa?.projectId, 'konoha-vertex-123');
+  assert.equal(resolveVertexKeyHeader(saJson, DEFAULT_VERTEX_API_URL), 'vertex-sa-json');
+  assert.deepEqual(
+    parseVertexUrlSettings('https://us-central1-aiplatform.googleapis.com/v1/publishers/google', saJson),
+    { mode: 'full', region: 'us-central1', projectId: 'konoha-vertex-123' }
+  );
+  assert.equal(
+    buildVertexEndpointUrl('https://us-central1-aiplatform.googleapis.com/v1/publishers/google', 'gemini-3.8-flash', true, saJson),
+    'https://us-central1-aiplatform.googleapis.com/v1/projects/konoha-vertex-123/locations/us-central1/publishers/google/models/gemini-3.8-flash:streamGenerateContent?alt=sse'
+  );
+
+  // 服务端 Base64 解码 + RS256 JWT 验签
+  const encoded = encodeVertexServiceAccountHeader(saJson);
+  assert.equal(encoded.includes('\n'), false);
+  const serverSa = parseVertexServiceAccountJson(encoded);
+  assert.equal(serverSa.client_email, 'naruto@konoha-vertex-123.iam.gserviceaccount.com');
+
+  const jwt = createVertexServiceAccountJwt(serverSa, 1700000000);
+  const [h, p, sig] = jwt.split('.');
+  const verifier = crypto.createVerify('RSA-SHA256');
+  verifier.update(`${h}.${p}`);
+  verifier.end();
+  assert.equal(verifier.verify(publicKey, Buffer.from(sig, 'base64url')), true);
+
+  // OAuth2 令牌换取 + 内存缓存命中（二次调用不重复请求）
+  let exchangeCalls = 0;
+  const mockRequestFn = async ({ url, body }) => {
+    exchangeCalls++;
+    assert.equal(url, 'https://oauth2.googleapis.com/token');
+    assert.match(body, /grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer/);
+    return {
+      statusCode: 200,
+      text: JSON.stringify({ access_token: 'ya29.mock-access-token', expires_in: 3600 })
+    };
+  };
+  const token1 = await exchangeVertexServiceAccountToken(serverSa, { requestFn: mockRequestFn });
+  const token2 = await exchangeVertexServiceAccountToken(serverSa, { requestFn: mockRequestFn });
+  assert.equal(token1, 'ya29.mock-access-token');
+  assert.equal(token2, 'ya29.mock-access-token');
+  assert.equal(exchangeCalls, 1);
 });
 
 console.log(`ALL ${passed} VERTEX API REGRESSION TESTS PASSED`);

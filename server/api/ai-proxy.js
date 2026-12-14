@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { createHash, createSign } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import { BlockList, isIP } from 'node:net';
 import { request as httpRequest } from 'node:http';
@@ -399,6 +400,152 @@ export function resolveProxyPurposePolicy(rawPurpose, proxyConfig = config.proxy
   };
 }
 
+const VERTEX_OAUTH_TOKEN_URL = 'https://oauth2.googleapis.com/token';
+const VERTEX_OAUTH_SCOPE = 'https://www.googleapis.com/auth/cloud-platform';
+const VERTEX_TOKEN_CACHE = new Map();
+const VERTEX_TOKEN_INFLIGHT = new Map();
+const VERTEX_TOKEN_CACHE_MAX = 256;
+
+function isGoogleApisHost(hostname) {
+  const host = String(hostname || '').trim().toLowerCase();
+  return host === 'googleapis.com' || host.endsWith('.googleapis.com');
+}
+
+export function parseVertexServiceAccountJson(raw) {
+  const text = String(raw || '').trim();
+  if (!text) {
+    throw Object.assign(new Error('缺少 Vertex Service Account JSON 凭证'), { statusCode: 400 });
+  }
+  let jsonText = text;
+  if (!text.startsWith('{')) {
+    try {
+      jsonText = Buffer.from(text, 'base64').toString('utf8').trim();
+    } catch {
+      throw Object.assign(new Error('Vertex Service Account 凭证编码无效'), { statusCode: 400 });
+    }
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch {
+    throw Object.assign(new Error('Vertex Service Account JSON 格式无效，请粘贴完整的 .json 文件内容'), { statusCode: 400 });
+  }
+  const clientEmail = String(parsed?.client_email || '').trim();
+  const privateKey = String(parsed?.private_key || '').replace(/\\n/g, '\n').trim();
+  const projectId = String(parsed?.project_id || '').trim();
+  const privateKeyId = String(parsed?.private_key_id || '').trim();
+  if (!clientEmail || !privateKey || !privateKey.includes('PRIVATE KEY')) {
+    throw Object.assign(new Error('Vertex Service Account JSON 缺少有效的 client_email 或 private_key'), { statusCode: 400 });
+  }
+  return { client_email: clientEmail, private_key: privateKey, project_id: projectId, private_key_id: privateKeyId };
+}
+
+export function createVertexServiceAccountJwt(serviceAccount, nowSeconds = Math.floor(Date.now() / 1000)) {
+  const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');
+  const payload = Buffer.from(JSON.stringify({
+    iss: serviceAccount.client_email,
+    scope: VERTEX_OAUTH_SCOPE,
+    aud: VERTEX_OAUTH_TOKEN_URL,
+    iat: nowSeconds,
+    exp: nowSeconds + 3600
+  })).toString('base64url');
+  const signingInput = `${header}.${payload}`;
+  let signature;
+  try {
+    const signer = createSign('RSA-SHA256');
+    signer.update(signingInput);
+    signer.end();
+    signature = signer.sign(serviceAccount.private_key, 'base64url');
+  } catch (error) {
+    throw Object.assign(new Error(`Vertex Service Account 私钥签名失败: ${error.message}`), { statusCode: 400 });
+  }
+  return `${signingInput}.${signature}`;
+}
+
+async function readStreamText(stream, maxBytes = 64 * 1024) {
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of stream) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.length;
+    if (total > maxBytes) {
+      stream.destroy?.();
+      throw new Error('OAuth2 token 响应过大');
+    }
+    chunks.push(buf);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+export async function exchangeVertexServiceAccountToken(serviceAccount, { signal, requestFn } = {}) {
+  const cacheKey = createHash('sha256')
+    .update(`${serviceAccount.client_email}\n${serviceAccount.private_key_id || ''}\n${serviceAccount.private_key.slice(-64)}`)
+    .digest('hex');
+
+  const now = Date.now();
+  const cached = VERTEX_TOKEN_CACHE.get(cacheKey);
+  if (cached && cached.expiresAt > now) {
+    return cached.accessToken;
+  }
+
+  const inflight = VERTEX_TOKEN_INFLIGHT.get(cacheKey);
+  if (inflight) return inflight;
+
+  const task = (async () => {
+    const jwt = createVertexServiceAccountJwt(serviceAccount);
+    const body = new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion: jwt
+    }).toString();
+
+    let statusCode;
+    let rawText;
+    if (typeof requestFn === 'function') {
+      const custom = await requestFn({ url: VERTEX_OAUTH_TOKEN_URL, body, signal });
+      statusCode = custom.statusCode;
+      rawText = custom.text;
+    } else {
+      const validated = await validateTargetUrl(VERTEX_OAUTH_TOKEN_URL, {
+        signal,
+        allowFakeIpDns: config.proxy.allowFakeIpDns
+      });
+      if (validated.errorStatus) {
+        throw Object.assign(new Error('无法访问 Google OAuth2 令牌端点'), { statusCode: 502 });
+      }
+      const resp = await requestUpstream(validated.url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body,
+        signal
+      }, validated.addresses);
+      statusCode = resp.statusCode || 502;
+      rawText = await readStreamText(resp);
+    }
+
+    let data;
+    try { data = JSON.parse(rawText); } catch { data = null; }
+    if (statusCode < 200 || statusCode >= 300 || !data?.access_token) {
+      const desc = data?.error_description || data?.error || rawText.slice(0, 160) || `HTTP ${statusCode}`;
+      throw Object.assign(new Error(`Google OAuth2 换取令牌失败: ${desc}`), { statusCode: 401 });
+    }
+    const expiresInSec = Math.max(180, Number(data.expires_in) || 3600);
+    if (VERTEX_TOKEN_CACHE.size >= VERTEX_TOKEN_CACHE_MAX) {
+      const oldestKey = VERTEX_TOKEN_CACHE.keys().next().value;
+      if (oldestKey) VERTEX_TOKEN_CACHE.delete(oldestKey);
+    }
+    VERTEX_TOKEN_CACHE.set(cacheKey, {
+      accessToken: data.access_token,
+      expiresAt: Date.now() + (expiresInSec - 120) * 1000
+    });
+    return data.access_token;
+  })().finally(() => {
+    VERTEX_TOKEN_INFLIGHT.delete(cacheKey);
+  });
+
+  VERTEX_TOKEN_INFLIGHT.set(cacheKey, task);
+  return task;
+}
+
 /**
  * /api/ai-proxy — AI 接口代理（开放模式 + 内网防护）
  *
@@ -421,8 +568,8 @@ router.all('/', asyncRoute(async (req, res) => {
   if (!proxyPolicy) {
     return res.status(400).json({ error: '不支持的代理用途 x-proxy-purpose' });
   }
-  // 白名单：仅允许标准的 API key 请求头名称（query:key 用于对齐 SillyTavern 的 Vertex Express / Gemini ?key= 鉴权）
-  const ALLOWED_KEY_HEADERS = ['authorization', 'x-api-key', 'api-key', 'x-goog-api-key', 'query:key'];
+  // 白名单：仅允许标准的 API key 请求头名称（query:key 用于对齐酒馆 Express/Gemini ?key=，vertex-sa-json 用于酒馆 Full Version Service Account）
+  const ALLOWED_KEY_HEADERS = ['authorization', 'x-api-key', 'api-key', 'x-goog-api-key', 'query:key', 'vertex-sa-json'];
   if (!ALLOWED_KEY_HEADERS.includes(apiKeyHeaderName.toLowerCase())) {
     return res.status(451).json({ error: '不允许的 x-api-key-header 值' });
   }
@@ -460,7 +607,7 @@ router.all('/', asyncRoute(async (req, res) => {
       if (req.headers[key]) forwardHeaders[key] = req.headers[key];
     }
 
-    // 注入用户的 API Key（Authorization 走 Bearer，query:key 走 ?key= 查询参数，其余按请求头原样注入）
+    // 注入用户的 API Key（Authorization 走 Bearer，query:key 走 ?key=，vertex-sa-json 自动签 JWT 换 OAuth2 Token，其余按请求头原样注入）
     let upstreamUrl = url;
     if (apiKey) {
       const lowerHeader = apiKeyHeaderName.toLowerCase();
@@ -469,6 +616,17 @@ router.all('/', asyncRoute(async (req, res) => {
       } else if (lowerHeader === 'query:key') {
         upstreamUrl = new URL(url.toString());
         upstreamUrl.searchParams.set('key', apiKey);
+      } else if (lowerHeader === 'vertex-sa-json') {
+        if (!isGoogleApisHost(url.hostname)) {
+          return res.status(400).json({ error: 'Vertex Service Account JSON 仅允许用于 Google 官方端点 (*.googleapis.com)' });
+        }
+        try {
+          const sa = parseVertexServiceAccountJson(apiKey);
+          const accessToken = await exchangeVertexServiceAccountToken(sa, { signal: upstreamAbort.signal });
+          forwardHeaders['Authorization'] = `Bearer ${accessToken}`;
+        } catch (authError) {
+          return res.status(authError.statusCode || 401).json({ error: authError.message || 'Vertex Service Account 鉴权失败' });
+        }
       } else {
         forwardHeaders[apiKeyHeaderName] = apiKey;
       }

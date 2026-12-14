@@ -90,23 +90,60 @@ export const VERTEX_REGIONS = Object.freeze([
   'asia-southeast1'
 ]);
 
-export function buildVertexOfficialBaseUrl(region = 'global', projectId = '') {
+export function parseVertexServiceAccount(raw) {
+  const text = String(raw || '').trim();
+  if (!text.startsWith('{')) return null;
+  let parsed;
+  try { parsed = JSON.parse(text); } catch { return null; }
+  const clientEmail = String(parsed?.client_email || '').trim();
+  const privateKey = String(parsed?.private_key || '').trim();
+  if (!clientEmail || !privateKey || !privateKey.includes('PRIVATE KEY')) return null;
+  return {
+    clientEmail,
+    projectId: String(parsed?.project_id || '').trim(),
+    rawJson: JSON.stringify(parsed)
+  };
+}
+
+export function encodeVertexServiceAccountHeader(raw) {
+  const sa = parseVertexServiceAccount(raw);
+  const compact = sa ? sa.rawJson : String(raw || '').trim();
+  if (typeof Buffer !== 'undefined') {
+    return Buffer.from(compact, 'utf8').toString('base64');
+  }
+  const bytes = new TextEncoder().encode(compact);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary);
+}
+
+export function buildVertexOfficialBaseUrl(region = 'global', projectId = '', { isFull = false } = {}) {
   const cleanRegion = String(region || 'global').trim() || 'global';
   const cleanProject = String(projectId || '').trim();
-  if (cleanProject) {
-    return `https://aiplatform.googleapis.com/v1/projects/${encodeURIComponent(cleanProject)}/locations/${encodeURIComponent(cleanRegion)}/publishers/google`;
-  }
   const host = cleanRegion === 'global'
     ? 'https://aiplatform.googleapis.com'
     : `https://${cleanRegion}-aiplatform.googleapis.com`;
+  if (cleanProject) {
+    const projectHost = isFull ? host : 'https://aiplatform.googleapis.com';
+    return `${projectHost}/v1/projects/${encodeURIComponent(cleanProject)}/locations/${encodeURIComponent(cleanRegion)}/publishers/google`;
+  }
   return `${host}/v1/publishers/google`;
 }
 
-export function parseVertexUrlSettings(apiUrl = '') {
+export function parseVertexUrlSettings(apiUrl = '', apiKey = '') {
+  const sa = parseVertexServiceAccount(apiKey);
   const raw = String(apiUrl || '').trim();
-  if (!raw) return { mode: 'express', region: 'global', projectId: '' };
+  if (!raw) {
+    return sa
+      ? { mode: 'full', region: 'global', projectId: sa.projectId }
+      : { mode: 'express', region: 'global', projectId: '' };
+  }
   let parsed;
-  try { parsed = new URL(raw); } catch { return { mode: 'proxy', region: 'global', projectId: '' }; }
+  try { parsed = new URL(raw); } catch {
+    return sa
+      ? { mode: 'full', region: 'global', projectId: sa.projectId }
+      : { mode: 'proxy', region: 'global', projectId: '' };
+  }
   const host = parsed.hostname.toLowerCase();
   if (host === 'generativelanguage.googleapis.com') {
     return { mode: 'studio', region: 'global', projectId: '' };
@@ -115,19 +152,21 @@ export function parseVertexUrlSettings(apiUrl = '') {
     const projectMatch = parsed.pathname.match(/\/projects\/([^/]+)\/locations\/([^/]+)/i);
     if (projectMatch) {
       return {
-        mode: 'express',
+        mode: sa ? 'full' : 'express',
         projectId: decodeURIComponent(projectMatch[1]),
         region: decodeURIComponent(projectMatch[2])
       };
     }
     const regionMatch = host.match(/^(.+)-aiplatform\.googleapis\.com$/i);
     return {
-      mode: 'express',
+      mode: sa ? 'full' : 'express',
       region: regionMatch ? regionMatch[1] : 'global',
-      projectId: ''
+      projectId: sa?.projectId || ''
     };
   }
-  return { mode: 'proxy', region: 'global', projectId: '' };
+  return sa
+    ? { mode: 'full', region: 'global', projectId: sa.projectId }
+    : { mode: 'proxy', region: 'global', projectId: '' };
 }
 
 export const DEFAULT_VERTEX_MODELS = Object.freeze([
@@ -201,16 +240,23 @@ export function normalizeVertexModelId(model) {
 
 /**
  * 与 SillyTavern Vertex AI 完全对齐的鉴权方式选择：
+ * - Service Account JSON（酒馆 Full Version）-> vertex-sa-json（服务端签 RS256 JWT 换 OAuth2 Token）
  * - ya29. OAuth Access Token -> Authorization: Bearer
  * - Google 官方域名（aiplatform.googleapis.com / generativelanguage.googleapis.com）-> query:key（URL ?key=...，与酒馆 Express / AI Studio 一致）
  * - 第三方 Vertex 反代站（酒馆 reverse_proxy 模式）-> Authorization: Bearer
  */
 export function resolveVertexKeyHeader(apiKey, apiUrl = '') {
+  if (parseVertexServiceAccount(apiKey)) return 'vertex-sa-json';
   const key = String(apiKey || '').trim();
   if (/^ya29\./.test(key)) return 'Authorization';
   const target = String(apiUrl || '').trim();
   if (!target || isGoogleOfficialHost(target)) return 'query:key';
   return 'Authorization';
+}
+
+function formatVertexProxyKeyValue(apiKey, keyHeader) {
+  if (keyHeader === 'vertex-sa-json') return encodeVertexServiceAccountHeader(apiKey);
+  return apiKey || '';
 }
 
 /**
@@ -242,8 +288,14 @@ export function resolveVertexModelsBaseUrl(baseUrl) {
   return parsed.toString().replace(/\/$/, '');
 }
 
-export function buildVertexEndpointUrl(baseUrl, model, stream = false) {
-  const modelsBase = resolveVertexModelsBaseUrl(baseUrl);
+export function buildVertexEndpointUrl(baseUrl, model, stream = false, apiKey = '') {
+  let effectiveBase = baseUrl || DEFAULT_VERTEX_API_URL;
+  const sa = parseVertexServiceAccount(apiKey);
+  if (sa && sa.projectId && isVertexAiPlatformHost(effectiveBase) && !/\/projects\//i.test(effectiveBase)) {
+    const { region } = parseVertexUrlSettings(effectiveBase, apiKey);
+    effectiveBase = buildVertexOfficialBaseUrl(region || 'global', sa.projectId, { isFull: true });
+  }
+  const modelsBase = resolveVertexModelsBaseUrl(effectiveBase);
   const cleanModel = normalizeVertexModelId(model);
   if (!cleanModel) {
     throw new Error('Vertex 模型名称不能为空');
@@ -1424,15 +1476,16 @@ class VertexAdapter extends AIAdapter {
   async chatDetailed(messages, options = {}) {
     const abortScope = createRequestAbortScope(options.signal);
     try {
-      const targetUrl = buildVertexEndpointUrl(this.apiUrl, this.model, false);
+      const targetUrl = buildVertexEndpointUrl(this.apiUrl, this.model, false, this.apiKey);
       const body = buildVertexPayload(messages, { ...options, apiUrl: targetUrl });
+      const keyHeader = resolveVertexKeyHeader(this.apiKey, targetUrl);
       const response = await this._fetch('/api/ai-proxy', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'x-target-url': targetUrl,
-          'x-user-api-key': this.apiKey,
-          'x-api-key-header': resolveVertexKeyHeader(this.apiKey, targetUrl),
+          'x-user-api-key': formatVertexProxyKeyValue(this.apiKey, keyHeader),
+          'x-api-key-header': keyHeader,
           'x-proxy-purpose': resolveProxyPurpose(options)
         },
         body: JSON.stringify(body),
@@ -1468,16 +1521,17 @@ class VertexAdapter extends AIAdapter {
         const abortScope = createRequestAbortScope(options.signal);
         let fullContent = '';
         try {
-          const targetUrl = buildVertexEndpointUrl(this.apiUrl, this.model, true);
+          const targetUrl = buildVertexEndpointUrl(this.apiUrl, this.model, true, this.apiKey);
           const body = buildVertexPayload(messages, { ...options, apiUrl: targetUrl });
+          const keyHeader = resolveVertexKeyHeader(this.apiKey, targetUrl);
           const response = await this._fetch('/api/ai-proxy', {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
               'Accept': 'text/event-stream',
               'x-target-url': targetUrl,
-              'x-user-api-key': this.apiKey,
-              'x-api-key-header': resolveVertexKeyHeader(this.apiKey, targetUrl),
+              'x-user-api-key': formatVertexProxyKeyValue(this.apiKey, keyHeader),
+              'x-api-key-header': keyHeader,
               'x-proxy-purpose': resolveProxyPurpose(options)
             },
             body: JSON.stringify(body),
@@ -1723,7 +1777,7 @@ export class AIClient {
     const headers = {
       'Content-Type': 'application/json',
       'x-target-url': targetUrl,
-      'x-user-api-key': config.apiKey || '',
+      'x-user-api-key': isVertex ? formatVertexProxyKeyValue(config.apiKey, apiKeyHeader) : (config.apiKey || ''),
       'x-api-key-header': apiKeyHeader,
       'x-proxy-purpose': resolveProxyPurpose(options),
     };
@@ -1885,7 +1939,7 @@ export class AIClient {
       case 'claude':
         return `${baseUrl || 'https://api.anthropic.com/v1'}/messages`;
       case 'vertex':
-        return buildVertexEndpointUrl(baseUrl || DEFAULT_VERTEX_API_URL, config.model, stream);
+        return buildVertexEndpointUrl(baseUrl || DEFAULT_VERTEX_API_URL, config.model, stream, config.apiKey);
       case 'deepseek':
         return `${baseUrl || 'https://api.deepseek.com/v1'}/chat/completions`;
       case 'openai':
