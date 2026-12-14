@@ -77,18 +77,25 @@ export function isLocalNetworkApiUrl(value) {
 export const DEFAULT_VERTEX_API_URL = 'https://aiplatform.googleapis.com/v1/publishers/google';
 
 export const DEFAULT_VERTEX_MODELS = Object.freeze([
+  'gemini-4-carbon',
+  'gemini-4-argon',
+  'gemini-4-neon',
+  'gemini-4-hydrogen',
+  'gemini-3.8-flash',
+  'gemini-3.7-flash',
+  'gemini-3.6-flash',
+  'gemini-3.5-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-pro-preview',
+  'gemini-3.1-flash-lite',
+  'gemini-3-pro-preview',
+  'gemini-3-flash-preview',
   'gemini-2.5-pro',
   'gemini-2.5-flash',
   'gemini-2.5-flash-lite',
-  'gemini-3-pro-preview',
-  'gemini-3-flash-preview',
-  'gemini-2.5-pro-preview-06-05',
-  'gemini-2.5-pro-preview-05-06',
-  'gemini-2.5-flash-preview-05-20',
   'gemini-2.0-flash',
-  'gemini-2.0-flash-lite',
-  'gemini-1.5-pro',
-  'gemini-1.5-flash'
+  'gemini-2.0-flash-001',
+  'gemini-2.0-flash-lite-001'
 ]);
 
 // 与 SillyTavern (src/constants.js) 对齐的安全阈值配置
