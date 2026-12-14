@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import {
   AIClient,
   DEFAULT_VERTEX_API_URL,
+  DEFAULT_VERTEX_MODELS,
   buildVertexEndpointUrl,
   buildVertexPayload,
   extractVertexUsage,
@@ -270,7 +271,7 @@ await test('Vertex proxied chatStream and chatDetailed route via /api/ai-proxy w
   }
 });
 
-await test('Vertex listModels parses both Gemini native models[] and OpenAI-style data[] responses', async () => {
+await test('Vertex listModels returns built-in models for official Vertex, and parses or falls back cleanly for Studio/relays', async () => {
   const originalFetch = globalThis.fetch;
   const originalLocation = globalThis.location;
   globalThis.location = { hostname: 'localhost' };
@@ -286,13 +287,25 @@ await test('Vertex listModels parses both Gemini native models[] and OpenAI-styl
         ]
       }), { headers: { 'Content-Type': 'application/json' } });
     }
-    return new Response(JSON.stringify({
-      data: [{ id: 'gemini-2.5-pro' }, { id: 'gemini-2.0-flash' }]
-    }), { headers: { 'Content-Type': 'application/json' } });
+    if (call === 2) {
+      return new Response(JSON.stringify({
+        data: [{ id: 'gemini-2.5-pro' }, { id: 'gemini-2.0-flash' }]
+      }), { headers: { 'Content-Type': 'application/json' } });
+    }
+    return new Response('Not Found', { status: 404 });
   };
 
   try {
     const client = new AIClient();
+    // 官方 Vertex AI 不发网络请求，直接返回内置常用模型
+    const officialVertexList = await client.listModels({
+      backend: 'vertex',
+      apiUrl: 'https://aiplatform.googleapis.com/v1/publishers/google',
+      apiKey: 'AQ.key'
+    });
+    assert.equal(call, 0);
+    assert.deepEqual(officialVertexList, [...DEFAULT_VERTEX_MODELS]);
+
     const nativeList = await client.listModels({
       backend: 'vertex',
       apiUrl: 'https://generativelanguage.googleapis.com/v1beta',
@@ -303,8 +316,14 @@ await test('Vertex listModels parses both Gemini native models[] and OpenAI-styl
       apiUrl: 'https://relay.example.com/v1',
       apiKey: 'relay-key'
     });
+    const fallbackList = await client.listModels({
+      backend: 'vertex',
+      apiUrl: 'https://no-models-relay.example.com',
+      apiKey: 'relay-key'
+    });
     assert.deepEqual(nativeList, ['gemini-2.5-flash', 'gemini-2.5-pro']);
     assert.deepEqual(relayList, ['gemini-2.0-flash', 'gemini-2.5-pro']);
+    assert.deepEqual(fallbackList, [...DEFAULT_VERTEX_MODELS]);
   } finally {
     globalThis.fetch = originalFetch;
     if (originalLocation === undefined) delete globalThis.location;

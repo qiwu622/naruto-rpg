@@ -1,4 +1,4 @@
-import { aiClient, DEFAULT_VERTEX_API_URL, isTavernEnv, normalizeApiBaseUrl } from '../core/ai-client.js';
+import { aiClient, DEFAULT_VERTEX_API_URL, DEFAULT_VERTEX_MODELS, isTavernEnv, normalizeApiBaseUrl } from '../core/ai-client.js';
 import { eventBus } from '../core/event-bus.js';
 import { stateManager } from '../core/state-manager.js';
 import { escAttr } from '../utils/format.js';
@@ -76,11 +76,74 @@ export class ApiConfigForm extends HTMLElement {
         urlInput.placeholder = 'https://api.openai.com/v1';
       }
     }
+    const modelInput = root.querySelector('#settings-api-model');
+    const modelList = root.querySelector('#settings-model-list');
     const modelStatus = root.querySelector('#settings-model-status');
-    if (modelStatus && !modelStatus.dataset.fetched) {
-      modelStatus.textContent = backend === 'vertex'
-        ? 'Vertex / Gemini 兼容（对齐酒馆格式）：反代站直接填域名（自动补 /v1/publishers/google/models/... 并走 Bearer）；官方 Vertex / Gemini 走 x-goog-api-key 并自动关闭安全拦截。'
-        : '从当前 API 地址读取 /models 列表。';
+    if (backend === 'vertex') {
+      if (modelInput && !modelInput.value.trim()) {
+        modelInput.value = DEFAULT_VERTEX_MODELS[0];
+        modelInput.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+      }
+      if (modelList && (!modelList.querySelector('.model-item') || modelList.dataset.preset === 'vertex')) {
+        this._populateModelList(modelList, DEFAULT_VERTEX_MODELS, modelInput, modelStatus, {
+          open: false,
+          preset: 'vertex',
+          statusText: 'Vertex / Gemini 兼容（对齐酒馆格式）：已内置常用模型，点击模型框或「读取模型」即可切换，也可手动输入。'
+        });
+      }
+    } else {
+      if (modelList?.dataset.preset === 'vertex') {
+        modelList.innerHTML = '';
+        modelList.classList.remove('open');
+        delete modelList.dataset.preset;
+      }
+      if (modelStatus && !modelStatus.dataset.fetched) {
+        modelStatus.textContent = '从当前 API 地址读取 /models 列表。';
+      }
+    }
+  }
+
+  _populateModelList(listEl, models, inputEl, statusEl, { open = true, preset = '', statusText = '' } = {}) {
+    if (!listEl) return;
+    if (preset) listEl.dataset.preset = preset;
+    else delete listEl.dataset.preset;
+
+    const filterBar = models.length > 8
+      ? '<div class="model-filter-bar"><input class="model-filter-input" type="search" placeholder="筛选模型名称..." aria-label="筛选模型名称"></div>'
+      : '';
+    const itemsHtml = models.map(id =>
+      `<div class="model-item${inputEl?.value === id ? ' selected' : ''}" data-model="${this._escAttr(id)}">${this._escAttr(id)}</div>`
+    ).join('');
+    listEl.innerHTML = filterBar + itemsHtml;
+    listEl.classList.toggle('open', Boolean(open));
+
+    const filterInput = listEl.querySelector('.model-filter-input');
+    filterInput?.addEventListener('input', () => {
+      const q = filterInput.value.trim().toLowerCase();
+      listEl.querySelectorAll('.model-item').forEach(item => {
+        item.hidden = Boolean(q && !item.dataset.model.toLowerCase().includes(q));
+      });
+    });
+
+    listEl.querySelectorAll('.model-item').forEach(item => {
+      item.addEventListener('click', () => {
+        if (inputEl) {
+          inputEl.value = item.dataset.model;
+          inputEl.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+        }
+        listEl.querySelectorAll('.model-item').forEach(i => i.classList.remove('selected'));
+        item.classList.add('selected');
+        listEl.classList.remove('open');
+      });
+    });
+    if (statusEl) {
+      statusEl.textContent = statusText || `已读取 ${models.length} 个模型，点击下方列表选择`;
+    }
+    if (models.length > 0 && inputEl && !inputEl.value) {
+      inputEl.value = models[0];
+      inputEl.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+      const firstItem = listEl.querySelector('.model-item');
+      if (firstItem) firstItem.classList.add('selected');
     }
   }
 
@@ -310,41 +373,7 @@ export class ApiConfigForm extends HTMLElement {
     });
     // ── Helper: populate a model-list div with fetched models ──
     const populateList = (listEl, models, inputEl, statusEl) => {
-      if (!listEl) return;
-      const filterBar = models.length > 8
-        ? '<div class="model-filter-bar"><input class="model-filter-input" type="search" placeholder="筛选模型名称..." aria-label="筛选模型名称"></div>'
-        : '';
-      const itemsHtml = models.map(id =>
-        `<div class="model-item${inputEl?.value === id ? ' selected' : ''}" data-model="${this._escAttr(id)}">${this._escAttr(id)}</div>`
-      ).join('');
-      listEl.innerHTML = filterBar + itemsHtml;
-      listEl.classList.add('open');
-
-      const filterInput = listEl.querySelector('.model-filter-input');
-      filterInput?.addEventListener('input', () => {
-        const q = filterInput.value.trim().toLowerCase();
-        listEl.querySelectorAll('.model-item').forEach(item => {
-          item.hidden = Boolean(q && !item.dataset.model.toLowerCase().includes(q));
-        });
-      });
-
-      listEl.querySelectorAll('.model-item').forEach(item => {
-        item.addEventListener('click', () => {
-          if (inputEl) {
-            inputEl.value = item.dataset.model;
-            inputEl.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
-          }
-          listEl.querySelectorAll('.model-item').forEach(i => i.classList.remove('selected'));
-          item.classList.add('selected');
-        });
-      });
-      if (statusEl) statusEl.textContent = `已读取 ${models.length} 个模型，点击下方列表选择`;
-      if (models.length > 0 && inputEl && !inputEl.value) {
-        inputEl.value = models[0];
-        inputEl.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
-        const firstItem = listEl.querySelector('.model-item');
-        if (firstItem) firstItem.classList.add('selected');
-      }
+      this._populateModelList(listEl, models, inputEl, statusEl, { open: true });
     };
 
     // ── Generic fetcher ──

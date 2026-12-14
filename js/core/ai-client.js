@@ -76,6 +76,21 @@ export function isLocalNetworkApiUrl(value) {
 
 export const DEFAULT_VERTEX_API_URL = 'https://aiplatform.googleapis.com/v1/publishers/google';
 
+export const DEFAULT_VERTEX_MODELS = Object.freeze([
+  'gemini-2.5-pro',
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-3-pro-preview',
+  'gemini-3-flash-preview',
+  'gemini-2.5-pro-preview-06-05',
+  'gemini-2.5-pro-preview-05-06',
+  'gemini-2.5-flash-preview-05-20',
+  'gemini-2.0-flash',
+  'gemini-2.0-flash-lite',
+  'gemini-1.5-pro',
+  'gemini-1.5-flash'
+]);
+
 // 与 SillyTavern (src/constants.js) 对齐的安全阈值配置
 const GEMINI_SAFETY_SETTINGS = Object.freeze([
   { category: 'HARM_CATEGORY_HARASSMENT', threshold: 'OFF' },
@@ -105,6 +120,15 @@ function isGoogleOfficialHost(url) {
 function isGeminiStudioHost(url) {
   try {
     return new URL(url).hostname.toLowerCase() === 'generativelanguage.googleapis.com';
+  } catch {
+    return false;
+  }
+}
+
+function isVertexAiPlatformHost(url) {
+  try {
+    const hostname = new URL(url).hostname.toLowerCase();
+    return hostname === 'aiplatform.googleapis.com' || hostname.endsWith('-aiplatform.googleapis.com');
   } catch {
     return false;
   }
@@ -1476,29 +1500,37 @@ class VertexAdapter extends AIAdapter {
 
   static async listModels(config) {
     const modelsBase = resolveVertexModelsBaseUrl(config.apiUrl || DEFAULT_VERTEX_API_URL);
-    const response = await new AIAdapter()._fetch('/api/ai-proxy', {
-      method: 'GET',
-      headers: {
-        'x-target-url': `${modelsBase}/models`,
-        'x-user-api-key': config.apiKey || '',
-        'x-api-key-header': resolveVertexKeyHeader(config.apiKey, modelsBase)
-      }
-    });
-    if (!response.ok) {
-      const err = await response.text();
-      throw new Error(`模型列表读取失败 ${response.status}: ${err}`);
+    // Google Vertex AI 官方端点不提供通用 GET /models 列表接口，直接返回内置常用模型列表
+    if (isVertexAiPlatformHost(modelsBase)) {
+      return [...DEFAULT_VERTEX_MODELS];
     }
-    const data = await response.json();
-    const rawModels = Array.isArray(data.models)
-      ? data.models
-      : (Array.isArray(data.data) ? data.data : []);
-    return rawModels
-      .map(item => {
-        const raw = typeof item === 'string' ? item : (item?.name || item?.id || item?.model || '');
-        return normalizeVertexModelId(raw);
-      })
-      .filter(Boolean)
-      .sort((a, b) => a.localeCompare(b));
+    try {
+      const response = await new AIAdapter()._fetch('/api/ai-proxy', {
+        method: 'GET',
+        headers: {
+          'x-target-url': `${modelsBase}/models`,
+          'x-user-api-key': config.apiKey || '',
+          'x-api-key-header': resolveVertexKeyHeader(config.apiKey, modelsBase)
+        }
+      });
+      if (!response.ok) {
+        return [...DEFAULT_VERTEX_MODELS];
+      }
+      const data = await response.json();
+      const rawModels = Array.isArray(data.models)
+        ? data.models
+        : (Array.isArray(data.data) ? data.data : []);
+      const parsed = rawModels
+        .map(item => {
+          const raw = typeof item === 'string' ? item : (item?.name || item?.id || item?.model || '');
+          return normalizeVertexModelId(raw);
+        })
+        .filter(Boolean)
+        .sort((a, b) => a.localeCompare(b));
+      return parsed.length ? parsed : [...DEFAULT_VERTEX_MODELS];
+    } catch {
+      return [...DEFAULT_VERTEX_MODELS];
+    }
   }
 }
 
