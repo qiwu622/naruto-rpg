@@ -31,8 +31,11 @@ function bypassesServiceWorker(url, request) {
     || url.pathname.startsWith('/v1/messages');
 }
 
+const CONTENT_HASHED_BUNDLE_PATH = /^\/bundles\/web\/[a-z0-9-]+-[0-9a-f]{10}\.js$/i;
+
 function requiresFreshNetworkResponse(url, request) {
   if (url.origin !== self.location.origin) return false;
+  if (CONTENT_HASHED_BUNDLE_PATH.test(url.pathname)) return false;
   return request.mode === 'navigate'
     || REVALIDATED_DESTINATIONS.has(request.destination)
     || REVALIDATED_PATH.test(url.pathname);

@@ -378,6 +378,34 @@ await test('Discord timeout covers response body consumption', async () => {
   assert.equal(DISCORD_GUILDS_MAX_BYTES, 2 * 1024 * 1024);
 });
 
+await test('Discord auth falls back cleanly to PROXY_URL when local forward proxy transport is unreachable', async () => {
+  const originalFetch = globalThis.fetch;
+  let fallbackUrl = '';
+  globalThis.fetch = async (url) => {
+    fallbackUrl = String(url);
+    return new Response(JSON.stringify({ id: 'u1', username: 'naruto' }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' }
+    });
+  };
+  try {
+    const unusedPort = await getFreePort();
+    const result = await fetchDiscordJson('https://discord.com/api/v10/users/@me', {}, {
+      timeoutMs: 3000,
+      proxyConfig: {
+        aiForwardUrl: `http://127.0.0.1:${unusedPort}`,
+        enabled: true,
+        url: 'https://discord-fallback.example.test'
+      }
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.data.username, 'naruto');
+    assert.equal(fallbackUrl, 'https://discord-fallback.example.test/api/v10/users/@me');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 await test('health endpoints report readiness and unauthenticated AI bodies are not parsed', async () => {
   const port = await getFreePort();
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'naruto-reliability-'));

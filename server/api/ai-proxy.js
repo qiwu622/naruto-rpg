@@ -463,7 +463,8 @@ export function createVertexServiceAccountJwt(serviceAccount, nowSeconds = Math.
 }
 
 async function readStreamText(stream, maxBytes = 64 * 1024) {
-  const chunks = [];
+  const decoder = new TextDecoder('utf-8');
+  let text = '';
   let total = 0;
   for await (const chunk of stream) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
@@ -472,9 +473,9 @@ async function readStreamText(stream, maxBytes = 64 * 1024) {
       stream.destroy?.();
       throw new Error('OAuth2 token 响应过大');
     }
-    chunks.push(buf);
+    text += decoder.decode(buf, { stream: true });
   }
-  return Buffer.concat(chunks).toString('utf8');
+  return text + decoder.decode();
 }
 
 export async function exchangeVertexServiceAccountToken(serviceAccount, { signal, requestFn } = {}) {

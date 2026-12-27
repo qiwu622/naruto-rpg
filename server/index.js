@@ -89,6 +89,12 @@ try {
   if (config.multiplayer.enabled) {
     multiplayerRuntime = await createMultiplayerRuntime(config.multiplayer, {
       sessionAuthorizer: authorizeLiveMultiplayerSession,
+      sqliteOptions: {
+        lockOptions: {
+          acquireTimeoutMs: SHUTDOWN_DRAIN_TIMEOUT_MS + 5_000,
+          retryIntervalMs: 250
+        }
+      },
       modelHttpGatewayOptions: {
         forward_proxy_agent: getProxyAgent('https:', config.proxy),
         allow_fake_ip_dns: config.proxy.allowFakeIpDns

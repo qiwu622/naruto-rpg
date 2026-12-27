@@ -9,6 +9,7 @@ const publicDir = path.join(root, 'public');
 const sharedFiles = ['index.html', 'manifest.json', 'sw.js', 'announcements.html', 'recovery.html'];
 const sharedDirectories = [
   { name: 'js', publicOnly: [] },
+  { name: 'bundles', publicOnly: [] },
   { name: 'css', publicOnly: [] },
   { name: 'img', publicOnly: ['login-bg.png', 'login-logo.png'] },
   { name: 'assets', publicOnly: [] },

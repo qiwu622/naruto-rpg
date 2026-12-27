@@ -58,7 +58,7 @@ function rejectExtraPublicFiles(relativeDir) {
 for (const file of ['index.html', 'manifest.json', 'sw.js', 'announcements.html', 'recovery.html']) {
   compareFile(path.join(root, file), path.join(root, 'public', file));
 }
-for (const directory of ['js', 'css', 'img', 'assets']) {
+for (const directory of ['js', 'bundles', 'css', 'img', 'assets']) {
   compareTree(directory);
   rejectExtraPublicFiles(directory);
 }

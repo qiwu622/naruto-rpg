@@ -1,5 +1,8 @@
 import { Router } from 'express';
 import crypto from 'crypto';
+import { request as httpsRequest } from 'node:https';
+import { Readable } from 'node:stream';
+import { HttpsProxyAgent } from 'https-proxy-agent';
 import jwt from 'jsonwebtoken';
 import { config } from '../config.js';
 import { getUser, recordLogin, upsertUser } from '../db/index.js';
@@ -11,9 +14,67 @@ export const DISCORD_FETCH_TIMEOUT_MS = 15_000;
 export const DISCORD_STANDARD_MAX_BYTES = 256 * 1024;
 export const DISCORD_GUILDS_MAX_BYTES = 2 * 1024 * 1024;
 
-function resolveDiscordUrl(url) {
-  if (config.proxy?.enabled && config.proxy.url) {
-    return url.replace('https://discord.com', config.proxy.url);
+let cachedForwardProxyUrl = '';
+let cachedForwardProxyAgent = null;
+
+function getDiscordForwardProxyAgent(forwardProxyUrl) {
+  const normalized = String(forwardProxyUrl || '').trim();
+  if (!normalized) return null;
+  if (cachedForwardProxyAgent && cachedForwardProxyUrl === normalized) {
+    return cachedForwardProxyAgent;
+  }
+  cachedForwardProxyUrl = normalized;
+  cachedForwardProxyAgent = new HttpsProxyAgent(normalized, { keepAlive: true });
+  return cachedForwardProxyAgent;
+}
+
+function fetchViaHttpsAgent(targetUrl, options = {}, agent) {
+  return new Promise((resolve, reject) => {
+    const parsed = new URL(targetUrl);
+    const method = String(options.method || 'GET').toUpperCase();
+    const headers = { ...(options.headers || {}) };
+    const bodyBuffer = options.body != null
+      ? (Buffer.isBuffer(options.body) ? options.body : Buffer.from(String(options.body), 'utf8'))
+      : null;
+    if (bodyBuffer && !Object.keys(headers).some(k => k.toLowerCase() === 'content-length')) {
+      headers['Content-Length'] = String(bodyBuffer.byteLength);
+    }
+
+    const req = httpsRequest(parsed, {
+      method,
+      headers,
+      agent,
+      signal: options.signal
+    }, (res) => {
+      const status = res.statusCode || 502;
+      if (status >= 300 && status < 400) {
+        res.destroy();
+        const redirectErr = new TypeError('Discord redirect blocked');
+        redirectErr.code = 'DISCORD_REDIRECT_BLOCKED';
+        reject(redirectErr);
+        return;
+      }
+      const responseHeaders = new Headers();
+      for (const [key, value] of Object.entries(res.headers)) {
+        if (Array.isArray(value)) {
+          for (const item of value) responseHeaders.append(key, item);
+        } else if (value !== undefined) {
+          responseHeaders.set(key, String(value));
+        }
+      }
+      const webBody = Readable.toWeb(res);
+      resolve(new Response(webBody, { status, headers: responseHeaders }));
+    });
+
+    req.once('error', reject);
+    if (bodyBuffer) req.end(bodyBuffer);
+    else req.end();
+  });
+}
+
+function resolveDiscordUrl(url, proxyConfig = config.proxy) {
+  if (proxyConfig?.enabled && proxyConfig.url) {
+    return url.replace('https://discord.com', proxyConfig.url.replace(/\/+$/, ''));
   }
   return url;
 }
@@ -85,7 +146,8 @@ export async function fetchDiscordJson(url, options = {}, {
   signal = options.signal,
   timeoutMs = DISCORD_FETCH_TIMEOUT_MS,
   maxBytes = DISCORD_STANDARD_MAX_BYTES,
-  fetchImpl = globalThis.fetch
+  fetchImpl = null,
+  proxyConfig = config.proxy
 } = {}) {
   const controller = new AbortController();
   const abortFromCaller = () => controller.abort(
@@ -100,11 +162,33 @@ export async function fetchDiscordJson(url, options = {}, {
 
   let response;
   try {
-    response = await fetchImpl(resolveDiscordUrl(url), {
-      ...options,
-      redirect: 'error',
-      signal: controller.signal
-    });
+    const customFetch = typeof fetchImpl === 'function' ? fetchImpl : null;
+    const forwardAgent = !customFetch ? getDiscordForwardProxyAgent(proxyConfig?.aiForwardUrl) : null;
+    const hasReverseProxyFallback = Boolean(proxyConfig?.enabled && proxyConfig?.url);
+
+    if (forwardAgent) {
+      try {
+        response = await fetchViaHttpsAgent(url, { ...options, signal: controller.signal }, forwardAgent);
+      } catch (agentError) {
+        if (controller.signal.aborted || !hasReverseProxyFallback || agentError?.code === 'DISCORD_REDIRECT_BLOCKED') {
+          throw agentError;
+        }
+        console.warn('[DISCORD AUTH] Forward proxy transport failed, falling back to PROXY_URL:', agentError?.message);
+        response = await globalThis.fetch(resolveDiscordUrl(url, proxyConfig), {
+          ...options,
+          redirect: 'error',
+          signal: controller.signal
+        });
+      }
+    } else {
+      const effectiveFetch = customFetch || globalThis.fetch;
+      response = await effectiveFetch(resolveDiscordUrl(url, proxyConfig), {
+        ...options,
+        redirect: 'error',
+        signal: controller.signal
+      });
+    }
+
     if (!response.ok) {
       await discardResponseBody(response);
       return { ok: false, status: response.status, data: null };

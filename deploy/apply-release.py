@@ -326,6 +326,41 @@ class Installer:
    if self.timer_active: self.run(['systemctl','start','naruto-rpg-health-watchdog.timer'],check=False)
    if self.next_static.exists(): shutil.rmtree(self.next_static)
 
+MAX_FULL_CODE_BACKUPS = {'production': 5, 'staging': 3}
+MAX_METADATA_SNAPSHOTS = 10
+
+def prune_old_backups(backups_dir=BACKUPS):
+ """Retain full rollback trees for the newest verified releases and slim/remove older ones.
+
+ Rollback evidence (`rolled-back`) and non-release manual directories are untouched.
+ """
+ if not backups_dir.is_dir(): return {'slimmed': 0, 'removed': 0}
+ verified_by_mode = {'production': [], 'staging': []}
+ for entry in backups_dir.iterdir():
+  if not entry.is_dir() or (entry/'rolled-back').exists() or not (entry/'verified.json').is_file(): continue
+  name = entry.name
+  if name.startswith(('full-production-', 'frontend-production-')): verified_by_mode['production'].append(entry)
+  elif name.startswith(('full-staging-', 'frontend-staging-')): verified_by_mode['staging'].append(entry)
+ slimmed = removed = 0
+ for mode, entries in verified_by_mode.items():
+  entries.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+  keep_full = MAX_FULL_CODE_BACKUPS[mode]
+  keep_meta = MAX_METADATA_SNAPSHOTS if mode == 'production' else keep_full
+  for idx, entry in enumerate(entries):
+   if idx < keep_full: continue
+   if idx < keep_meta and (entry/'runtime-metadata').is_dir():
+    did_slim = False
+    for heavy in ('node_modules.before', 'static.before', 'original', 'node_modules.failed', 'static.failed'):
+     target = entry/heavy
+     if target.exists():
+      shutil.rmtree(target) if target.is_dir() else target.unlink()
+      did_slim = True
+    if did_slim: slimmed += 1
+   else:
+    shutil.rmtree(entry)
+    removed += 1
+ return {'slimmed': slimmed, 'removed': removed}
+
 def main():
  parser=argparse.ArgumentParser()
  parser.add_argument('--mode',choices=['staging','production'],required=True)
@@ -344,7 +379,8 @@ def main():
    for name in ('static','backend'):
     target=work/name
     if target.exists() and target.resolve().is_relative_to(work): shutil.rmtree(target)
-   installer.log('RELEASE_PAYLOAD_CLEANED=true; receipt, manifest, log and permanent backup retained')
+   pruned=prune_old_backups(BACKUPS)
+   installer.log('RELEASE_PAYLOAD_CLEANED=true; pruned_backups='+json.dumps(pruned))
   else: installer.execute()
 
 if __name__ == '__main__': main()

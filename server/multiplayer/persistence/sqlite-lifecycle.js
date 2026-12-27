@@ -78,6 +78,12 @@ export async function acquireSqliteLifecycleLock(databasePath, options = {}) {
   const updateMs = Number.isSafeInteger(options.updateMs)
     ? options.updateMs
     : SQLITE_LIFECYCLE_LOCK_DEFAULTS.updateMs;
+  const acquireTimeoutMs = Number.isSafeInteger(options.acquireTimeoutMs) && options.acquireTimeoutMs > 0
+    ? options.acquireTimeoutMs
+    : 0;
+  const retryIntervalMs = Number.isSafeInteger(options.retryIntervalMs) && options.retryIntervalMs > 0
+    ? Math.min(options.retryIntervalMs, 2_000)
+    : 250;
   if (staleMs < 5_000 || updateMs < 1_000 || updateMs * 2 > staleMs) {
     throw lifecycleError(
       'INVALID_LIFECYCLE_LOCK_CONFIG',
@@ -91,29 +97,37 @@ export async function acquireSqliteLifecycleLock(databasePath, options = {}) {
 
   let compromisedError = null;
   let release;
-  try {
-    release = await lockfile.lock(lockTarget, {
-      realpath: false,
-      retries: 0,
-      stale: staleMs,
-      update: updateMs,
-      onCompromised(error) {
-        compromisedError = lifecycleError(
-          'MULTIPLAYER_INSTANCE_LOCK_COMPROMISED',
-          'The multiplayer SQLite lifecycle lock was compromised',
+  const deadline = Date.now() + acquireTimeoutMs;
+  while (true) {
+    try {
+      release = await lockfile.lock(lockTarget, {
+        realpath: false,
+        retries: 0,
+        stale: staleMs,
+        update: updateMs,
+        onCompromised(error) {
+          compromisedError = lifecycleError(
+            'MULTIPLAYER_INSTANCE_LOCK_COMPROMISED',
+            'The multiplayer SQLite lifecycle lock was compromised',
+            { database_path: resolved },
+            error
+          );
+          options.onCompromised?.(compromisedError);
+        }
+      });
+      break;
+    } catch (error) {
+      const remainingMs = deadline - Date.now();
+      if (remainingMs <= 0) {
+        throw lifecycleError(
+          'MULTIPLAYER_INSTANCE_ALREADY_RUNNING',
+          'Another multiplayer SQLite writer already owns this database path',
           { database_path: resolved },
           error
         );
-        options.onCompromised?.(compromisedError);
       }
-    });
-  } catch (error) {
-    throw lifecycleError(
-      'MULTIPLAYER_INSTANCE_ALREADY_RUNNING',
-      'Another multiplayer SQLite writer already owns this database path',
-      { database_path: resolved },
-      error
-    );
+      await new Promise(r => setTimeout(r, Math.min(retryIntervalMs, remainingMs)));
+    }
   }
 
   let released = false;

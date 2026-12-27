@@ -40,6 +40,7 @@ jobs:
           npm run validate-canon
           npm run validate-technique-descriptions
           node scripts/public-sync-regression.mjs
+          node scripts/web-bundles-regression.mjs
 
       - name: Run core, security & server regressions
         env:

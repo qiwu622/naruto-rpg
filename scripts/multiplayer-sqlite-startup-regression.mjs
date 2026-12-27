@@ -55,6 +55,13 @@ try {
         () => openMultiplayerSqlite({ databasePath }),
         error => error instanceof DomainError && error.code === 'MULTIPLAYER_INSTANCE_ALREADY_RUNNING'
       );
+      await assert.rejects(
+        () => openMultiplayerSqlite({
+          databasePath,
+          lockOptions: { acquireTimeoutMs: 120, retryIntervalMs: 40 }
+        }),
+        error => error instanceof DomainError && error.code === 'MULTIPLAYER_INSTANCE_ALREADY_RUNNING'
+      );
     });
 
     await test('writer queue uses short BEGIN IMMEDIATE transactions and rolls back failures', async () => {
@@ -92,6 +99,26 @@ try {
       assert.equal(reopened.read(db => db.prepare('SELECT value FROM probe WHERE id = 1').get().value), 'first');
     } finally {
       await reopened.close();
+    }
+  });
+
+  await test('bounded acquireTimeoutMs waits smoothly for a draining writer to release the lock', async () => {
+    const first = await openMultiplayerSqlite({ databasePath });
+    let closedFirst = false;
+    setTimeout(() => {
+      closedFirst = true;
+      void first.close();
+    }, 120);
+
+    const second = await openMultiplayerSqlite({
+      databasePath,
+      lockOptions: { acquireTimeoutMs: 2_500, retryIntervalMs: 50 }
+    });
+    try {
+      assert.equal(closedFirst, true);
+      assert.equal(second.read(db => db.prepare('SELECT value FROM probe WHERE id = 1').get().value), 'first');
+    } finally {
+      await second.close();
     }
   });
 

@@ -34,7 +34,7 @@ async function walk(directory) {
     if (relative.startsWith('backend/')) {
       const source = relative.slice(8); sourceHashes[source] = hash(await fs.readFile(path.join(root, source)));
       if (sourceHashes[source] !== hash(bytes)) throw new Error('Backend source changed while packaging: ' + source);
-    } else if (/^static\/(js|css|app)\//.test(relative)) {
+    } else if (/^static\/(js|bundles|css|app)\//.test(relative)) {
       const source = relative.slice(7);
       const actual = hash(await fs.readFile(path.join(root, source)));
       if (actual !== hash(bytes)) throw new Error(`public/ is stale for ${source}; rebuild before deploying`);
