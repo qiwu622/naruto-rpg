@@ -514,7 +514,7 @@ await test('pipeline routes ownership and persists the validated daily separatel
   assert.match(timelineSource, /shinobi_daily:\s*shinobiDaily/);
   assert.match(appShellSource, /STRICT_MAIN_OUTPUT_INCOMPLETE/);
   assert.match(appShellSource, /回合未结算/);
-  assert.match(appShellSource, /未保存草稿/);
+  assert.match(appShellSource, /未保存的?草稿/);
 });
 
 await test('modal registration retries when the module was imported before DOM globals exist', async () => {

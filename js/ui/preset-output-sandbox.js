@@ -170,7 +170,7 @@ function bridgeScript(nonce) {
   setTimeout(resize, 80);
   setTimeout(resize, 400);
 })();
-</script>`;
+<\/script>`;
 }
 
 export function sanitizePresetSandboxSource(source) {

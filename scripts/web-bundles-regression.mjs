@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
+import { bundle } from './bundle.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const bundleDir = path.join(root, 'bundles', 'web');
@@ -40,4 +42,16 @@ assert.equal(immutableMatcher.test('/js/app.js'), false);
 assert.equal(immutableMatcher.test('/js/ui/api-config-form.js'), false);
 assert.ok(swSource.includes('CONTENT_HASHED_BUNDLE_PATH'), 'sw.js must exempt content-hashed bundles from no-store revalidation');
 
-console.log(`PASS web bundles regression: ${entryFile}, ${canonFile}, ${workerFile}`);
+// Verify standalone single-file HTML / SillyTavern bundle parses without identifier collisions,
+// unescaped </script> truncation, or classic-script import.meta errors.
+const { outFile: standaloneHtmlPath } = await bundle();
+const standaloneHtml = fs.readFileSync(standaloneHtmlPath, 'utf8');
+const inlineScripts = [...standaloneHtml.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map(m => m[1]);
+assert.equal(inlineScripts.length, 2, `Expected exactly 2 inline <script> blocks in standalone HTML, found ${inlineScripts.length}`);
+for (let idx = 0; idx < inlineScripts.length; idx++) {
+  new vm.Script(inlineScripts[idx], { filename: `naruto-rpg-bundle-script-${idx}.js` });
+}
+assert.ok(inlineScripts[1].length > 5_000_000, 'Main standalone bundle script appears unexpectedly truncated');
+assert.ok(inlineScripts[1].includes('URL.createObjectURL(new Blob('), 'Standalone bundle must inline timeline worker as a self-contained Blob URL');
+
+console.log(`PASS web bundles regression: ${entryFile}, ${canonFile}, ${workerFile} + standalone bundle VM syntax check`);

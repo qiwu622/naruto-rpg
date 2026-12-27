@@ -18,6 +18,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import esbuild from 'esbuild';
 
 import { ROOT, DIST_DIR, DIST_FILES } from './lib/paths.mjs';
 
@@ -311,32 +312,70 @@ function inlineAssetsInCSS(code, assetMap) {
   return result;
 }
 
-// ── 第四步：合并所有 JS 为一个 IIFE ──────
+// ── 第四步：使用 esbuild 隔离模块作用域并打包为单个 IIFE ──────
 /**
- * @param {string[]} sortedFiles
  * @param {Map<string, string>} assetMap
- * @returns {string}
+ * @returns {Promise<string>}
  */
-function bundleJS(sortedFiles, assetMap) {
-  const parts = [];
+async function bundleJS(assetMap) {
+  const workerEntry = path.join(ROOT, 'js', 'core', 'timeline-storage-worker.js');
+  const workerBuilt = await esbuild.build({
+    entryPoints: [workerEntry],
+    bundle: true,
+    format: 'iife',
+    minify: true,
+    target: 'es2022',
+    charset: 'utf8',
+    write: false,
+  });
+  const workerIifeCode = workerBuilt.outputFiles[0].text;
 
-  for (const file of sortedFiles) {
-    const relPath = normalizePath(path.relative(ROOT, file));
-    const raw = readFile(file);
-    let stripped = stripImportsExports(raw, file);
-    stripped = inlineAssetsInJS(stripped, assetMap);
+  const standaloneTavernPlugin = {
+    name: 'naruto-singlefile-tavern-plugin',
+    setup(build) {
+      build.onLoad({ filter: /timeline-storage-client\.js$/ }, async (args) => {
+        let raw = await fs.promises.readFile(args.path, 'utf8');
+        raw = raw.replace(
+          /const\s+worker\s*=\s*new\s+Worker\(\s*new\s+URL\(['"]\.\/timeline-storage-worker\.js['"]\s*,\s*import\.meta\.url\)\s*,\s*\{\s*type:\s*['"]module['"]\s*\}\s*\);/,
+          () => `const __workerBlobUrl = URL.createObjectURL(new Blob([${JSON.stringify(workerIifeCode)}], { type: 'text/javascript' }));\n    const worker = new Worker(__workerBlobUrl);`
+        );
+        raw = raw.replace(
+          'worker.terminate();',
+          () => 'worker.terminate(); URL.revokeObjectURL(__workerBlobUrl);'
+        );
+        return { contents: raw, loader: 'js' };
+      });
+      build.onLoad({ filter: /settings-panel\.js$/ }, async (args) => {
+        let raw = await fs.promises.readFile(args.path, 'utf8');
+        const qrUri = assetMap.get('img/wechat-reward.png') || 'img/wechat-reward.png';
+        raw = raw.replace(
+          /new\s+URL\(['"]\.\.\/\.\.\/img\/wechat-reward\.png['"]\s*,\s*import\.meta\.url\)\.href/,
+          () => JSON.stringify(qrUri)
+        );
+        return { contents: raw, loader: 'js' };
+      });
+    },
+  };
 
-    parts.push(`
-// ═══════════════════════════════════════
-// ${relPath}
-// ═══════════════════════════════════════
-${stripped}`);
-  }
+  const mainBuilt = await esbuild.build({
+    entryPoints: [CONFIG.entryJs],
+    bundle: true,
+    format: 'iife',
+    target: 'es2022',
+    charset: 'utf8',
+    keepNames: true,
+    define: { 'import.meta.url': 'window.location.href' },
+    loader: { '.css': 'text' },
+    logOverride: { 'duplicate-object-key': 'silent' },
+    write: false,
+    plugins: [standaloneTavernPlugin],
+  });
 
-  return `(function() {
-"use strict";
-${parts.join('\n')}
-})();`;
+  let bundled = mainBuilt.outputFiles[0].text;
+  bundled = inlineAssetsInJS(bundled, assetMap);
+  // 防止 JS 字符串字面量中的 </script> 提前闭合外层 HTML <script> 标签
+  bundled = bundled.replace(/<\/script/gi, '<\\/script');
+  return bundled;
 }
 
 // ── 第五步：合并所有 CSS ──────────────────
@@ -489,12 +528,12 @@ ${js}
 // ── 主流程 ─────────────────────────────────
 /**
  * 执行完整打包流程并写出单文件 HTML。
- * @returns {{ outFile: string, totalSize: number }}
+ * @returns {Promise<{ outFile: string, totalSize: number }>}
  */
-export function bundle() {
+export async function bundle() {
   console.log('');
   console.log('  ═══════════════════════════════════════');
-  console.log('  忍者手记 — 单文件打包器 v2.1');
+  console.log('  忍者手记 — 单文件打包器 v2.2 (esbuild)');
   console.log('  ═══════════════════════════════════════');
   console.log('');
 
@@ -503,22 +542,14 @@ export function bundle() {
   const assetMap = buildAssetMap();
   console.log(`     共 ${assetMap.size} 个图片已转为 base64`);
 
-  // 1. 构建依赖图
+  // 1. 构建依赖图（保留拓扑摘要日志）
   console.log('  📦 分析模块依赖...');
   const graph = buildDependencyGraph(CONFIG.entryJs);
   console.log(`     发现 ${graph.size} 个模块`);
 
-  // 2. 拓扑排序
-  console.log('  🔗 拓扑排序...');
-  const sorted = topologicalSort(graph);
-  console.log('     模块加载顺序:');
-  sorted.forEach((f, i) => {
-    console.log(`       ${String(i + 1).padStart(2)}. ${normalizePath(path.relative(ROOT, f))}`);
-  });
-
-  // 3. 合并 JS（含图片内联）
+  // 2. 合并 JS（esbuild AST 作用域隔离 + 图片内联 + HTML script 安全转义）
   console.log('  ⚡ 合并 JavaScript...');
-  const bundledJs = bundleJS(sorted, assetMap);
+  const bundledJs = await bundleJS(assetMap);
   const jsSize = Buffer.byteLength(bundledJs, 'utf-8');
   console.log(`     JS 大小: ${(jsSize / 1024).toFixed(1)} KB`);
 
@@ -560,7 +591,7 @@ export function bundle() {
 // 直接执行时运行打包；被 import 时（watch-and-sync / 测试）仅导出函数
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    bundle();
+    await bundle();
   } catch (err) {
     console.error(`❌ 打包失败: ${err instanceof Error ? err.stack : err}`);
     process.exitCode = 1;

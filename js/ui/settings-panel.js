@@ -29,6 +29,8 @@ import { musicPlayback } from '../core/music-playback.js';
 import { usesProjectServerFeatures } from '../core/runtime-platform.js';
 import { fetchProjectServer } from '../core/project-server.js';
 import { normalizeHistoryViewTurns } from '../core/timeline-preferences.js';
+import { DEFAULT_UI_SETTINGS, FONT_PRESETS, PLAYER_SECTION_FIELDS, PLAYER_SECTION_ORDER, THEME_PRESETS, applyLocalSettings, clampSettingRange, mergeSettings, normalizeSettingsAudioList } from './settings-theme-presets.js';
+import { bindFloatingLyricWindowDrag, fetchSyncedLrcLyrics, findSyncedLyricLineIndex, formatMusicPlaybackTime, getMusicLyricSvgIcon } from './settings-music-helpers.js';
 
 const callPolicyImageSettingsStore = new ImageSettingsStore();
 const SUPPORT_AFDIAN_URL = 'https://www.ifdian.net/a/2608_1?utm_source=copylink&utm_medium=link';
@@ -36,120 +38,8 @@ const SUPPORT_WECHAT_QR_URL = new URL('../../img/wechat-reward.png', import.meta
 const SUPPORT_GITHUB_URL = 'https://github.com/qiwu622/naruto-rpg';
 const SUPPORT_ISSUES_URL = `${SUPPORT_GITHUB_URL}/issues`;
 
-const THEME_PRESETS = {
-  konoha: { label: '木叶卷轴', modeLabel: '暖墨', textColor: '#e8e4d9', accentColor: '#eb613f', goldColor: '#c69c6d', backgroundColor: '#070a0e',
-    inkDeep: '7, 10, 14', ink: '11, 14, 19', paper: '255, 255, 255', washi: '244, 241, 234',
-    dialogueColor: '#bae6fd', thoughtColor: '#c4b5fd', markColor: '#CE93D8',
-    ui: {
-      colorScheme: 'dark',
-      canvas: '#0b0e13', surface1: '#12161d', surface2: '#181d26', elevated: '#1e2430',
-      backdrop: 'rgba(3, 5, 8, 0.80)',
-      border: 'rgba(244, 241, 234, 0.09)', borderStrong: 'rgba(244, 241, 234, 0.20)',
-      ink: '#f0ece2', inkMuted: '#aba69b', inkFaint: '#757168',
-      accentInk: '#ffffff', stateOn: '#58b97c', stateAlways: '#6da8ec', stateDanger: '#e2645a',
-      shadow: '0 24px 64px rgba(0, 0, 0, 0.50)'
-    }
-  },
-  anbu: { label: '暗部夜行', modeLabel: '青夜', textColor: '#e6edf5', accentColor: '#6aa4ff', goldColor: '#9fb7d9', backgroundColor: '#080d16',
-    inkDeep: '6, 10, 18', ink: '10, 16, 26', paper: '255, 255, 255', washi: '230, 237, 245',
-    dialogueColor: '#a8c8ff', thoughtColor: '#b8a8e8', markColor: '#8fb8ff',
-    ui: {
-      colorScheme: 'dark',
-      canvas: '#090e17', surface1: '#101725', surface2: '#162033', elevated: '#1c2940',
-      backdrop: 'rgba(4, 8, 15, 0.82)',
-      border: 'rgba(220, 234, 255, 0.10)', borderStrong: 'rgba(220, 234, 255, 0.22)',
-      ink: '#e8eff8', inkMuted: '#9fb0c8', inkFaint: '#697b95',
-      accentInk: '#ffffff', stateOn: '#56c28b', stateAlways: '#78b6ff', stateDanger: '#ee6f6b',
-      shadow: '0 24px 64px rgba(2, 6, 14, 0.56)'
-    }
-  },
-  akatsuki: { label: '晓之绯云', modeLabel: '绯夜', textColor: '#f1e8e8', accentColor: '#d7263d', goldColor: '#e0b15a', backgroundColor: '#12070a',
-    inkDeep: '18, 7, 10', ink: '24, 12, 15', paper: '255, 255, 255', washi: '241, 232, 232',
-    dialogueColor: '#f0a8a8', thoughtColor: '#d8a8c8', markColor: '#e8a0b0',
-    ui: {
-      colorScheme: 'dark',
-      canvas: '#13090c', surface1: '#1c0e13', surface2: '#26141a', elevated: '#311a22',
-      backdrop: 'rgba(12, 4, 7, 0.84)',
-      border: 'rgba(255, 228, 232, 0.10)', borderStrong: 'rgba(255, 228, 232, 0.22)',
-      ink: '#f4ebeb', inkMuted: '#b9a2a5', inkFaint: '#836a6e',
-      accentInk: '#ffffff', stateOn: '#5ebc82', stateAlways: '#75aeea', stateDanger: '#ff7077',
-      shadow: '0 24px 64px rgba(10, 2, 4, 0.58)'
-    }
-  },
-  scroll: { label: '古旧卷轴', modeLabel: '和纸', textColor: '#3b2a18', accentColor: '#9a4b24', goldColor: '#8a5f2a', backgroundColor: '#ead7a8',
-    inkDeep: '226, 208, 164', ink: '240, 228, 196', paper: '80, 58, 32', washi: '70, 52, 30',
-    dialogueColor: '#8a4b1e', thoughtColor: '#6b5a9e', markColor: '#9a3b2e',
-    ui: {
-      colorScheme: 'light',
-      canvas: '#f4ebd6', surface1: '#ebe0c5', surface2: '#e2d4b4', elevated: '#faf4e6',
-      backdrop: 'rgba(42, 30, 18, 0.56)',
-      border: 'rgba(74, 52, 26, 0.14)', borderStrong: 'rgba(74, 52, 26, 0.28)',
-      ink: '#2e2012', inkMuted: '#5d4831', inkFaint: '#7c664d',
-      accentInk: '#fffaf2', stateOn: '#267a48', stateAlways: '#2764a6', stateDanger: '#b9382e',
-      shadow: '0 20px 52px rgba(42, 30, 18, 0.24)'
-    }
-  },
-  mist: { label: '雾隐冷雨', modeLabel: '冷雾', textColor: '#e8f3f5', accentColor: '#6bc7d9', goldColor: '#a8d8df', backgroundColor: '#0b1a1f',
-    inkDeep: '8, 20, 25', ink: '12, 26, 32', paper: '255, 255, 255', washi: '232, 243, 245',
-    dialogueColor: '#a8e0ea', thoughtColor: '#b0c8e8', markColor: '#8fd8e8',
-    ui: {
-      colorScheme: 'dark',
-      canvas: '#0b181d', surface1: '#11232a', surface2: '#172f38', elevated: '#1e3b46',
-      backdrop: 'rgba(5, 13, 16, 0.82)',
-      border: 'rgba(220, 244, 248, 0.10)', borderStrong: 'rgba(220, 244, 248, 0.22)',
-      ink: '#e8f3f5', inkMuted: '#99b9c1', inkFaint: '#658790',
-      accentInk: '#062028', stateOn: '#56c297', stateAlways: '#72b9ea', stateDanger: '#f07167',
-      shadow: '0 24px 64px rgba(3, 11, 14, 0.54)'
-    }
-  }
-};
-
-const FONT_PRESETS = {
-  system: { label: '系统黑体', family: "'Noto Sans SC','Microsoft YaHei UI','PingFang SC','Segoe UI',system-ui,sans-serif" },
-  serif: { label: '宋明体', family: "'Noto Serif SC','Source Han Serif SC','Songti SC','SimSun',serif" },
-  kai: { label: '楷体手札', family: "'Kaiti SC','STKaiti','KaiTi',cursive" },
-  mono: { label: '等宽字体', family: "'JetBrains Mono','Fira Code','Noto Sans SC',monospace" },
-  round: { label: '圆润黑体', family: "'Noto Sans SC','Microsoft YaHei UI','PingFang SC',sans-serif" },
-  song: { label: '中文宋体', family: "'Noto Serif SC','SimSun','Songti SC',serif" },
-  fangsong: { label: '仿宋卷文', family: "'FangSong','STFangsong','Noto Serif SC',serif" },
-  brush: { label: '毛笔手写', family: "'Kaiti SC','STKaiti','KaiTi',cursive" },
-  custom: { label: '自定义', family: '' }
-};
-
-const DEFAULT_SETTINGS = stateManager.getDefaultState()._ui.settings;
+const DEFAULT_SETTINGS = DEFAULT_UI_SETTINGS;
 const localAudio = musicPlayback;
-const PLAYER_SECTION_ORDER = Object.freeze(['appearance', 'gameplay', 'connection', 'media']);
-const PLAYER_SECTION_FIELDS = Object.freeze({
-  appearance: Object.freeze(['themePreset', 'fontPreset', 'fontFamily', 'fontSize', 'lineHeight', 'chatMaxWidth', 'paragraphIndent', 'aiCardStyle', 'textColor', 'accentColor', 'goldColor', 'backgroundColor', 'backgroundImage', 'backgroundOpacity']),
-  gameplay: Object.freeze(['showVariableSummary', 'reasoningOpen', 'tacticalCombat', 'autoArchive', 'historyViewTurns']),
-  media: Object.freeze(['musicEnabled', 'musicVolume', 'musicLoop', 'musicShuffle'])
-});
-
-function clamp(value, min, max, fallback) {
-  const number = Number(value);
-  if (!Number.isFinite(number)) return fallback;
-  return Math.max(min, Math.min(max, number));
-}
-
-function normalizeAudioList(list) {
-  return (Array.isArray(list) ? list : []).map(item => {
-    if (typeof item === 'string') return { title: '', url: item.trim() };
-    return { title: item.title || '', url: String(item.url || '').trim() };
-  }).filter(item => item.url);
-}
-
-function mergeSettings(settings = {}) {
-  const next = { ...DEFAULT_SETTINGS, ...settings };
-  next.historyViewTurns = normalizeHistoryViewTurns(next.historyViewTurns);
-  if (!THEME_PRESETS[next.themePreset]) next.themePreset = DEFAULT_SETTINGS.themePreset;
-  if (!FONT_PRESETS[next.fontPreset]) next.fontPreset = DEFAULT_SETTINGS.fontPreset || 'system';
-  next.fontSize = clamp(next.fontSize, 12, 24, DEFAULT_SETTINGS.fontSize);
-  next.lineHeight = clamp(next.lineHeight, 1.2, 2.4, DEFAULT_SETTINGS.lineHeight);
-  next.chatMaxWidth = clamp(next.chatMaxWidth, 560, 1400, DEFAULT_SETTINGS.chatMaxWidth);
-  next.backgroundOpacity = clamp(next.backgroundOpacity, 0.2, 1, DEFAULT_SETTINGS.backgroundOpacity);
-  next.musicVolume = clamp(next.musicVolume, 0, 100, DEFAULT_SETTINGS.musicVolume);
-  return next;
-}
 
 function esc(value) {
   return escHtml(value);
@@ -820,8 +710,8 @@ class SettingsPanel extends HTMLElement {
     }
     const preview = root.querySelector('#visual-reading-preview');
     if (preview) {
-      const fontSize = clamp(this._get('fontSize'), 12, 24, this._settings.fontSize);
-      const lineHeight = clamp(this._get('lineHeight'), 1.2, 2.4, this._settings.lineHeight);
+      const fontSize = clampSettingRange(this._get('fontSize'), 12, 24, this._settings.fontSize);
+      const lineHeight = clampSettingRange(this._get('lineHeight'), 1.2, 2.4, this._settings.lineHeight);
       const fontFamily = this._resolveFontFamily() || preset.fontFamily;
       preview.style.setProperty('--preview-bg', this._get('backgroundColor', preset.backgroundColor));
       preview.style.setProperty('--preview-text', this._get('textColor', preset.textColor));
@@ -2005,52 +1895,12 @@ class SettingsPanel extends HTMLElement {
   }
 
   async _fetchMetingLyrics(song) {
-    try {
-      const rawTitle = song.name || song.title || song.song || '';
-      const artist = Array.isArray(song.artist) ? song.artist[0] : (song.artist || song.singer || '');
-      if (!rawTitle) { this._lyrics = []; return; }
-
-      const cleanTitles = [rawTitle];
-      const stripped = rawTitle.replace(/[（(].*?[）)]/g, '').replace(/\s*-\s*(Live|Remix|Cover|Acoustic|Instrumental).*/i, '').trim();
-      if (stripped && stripped !== rawTitle) cleanTitles.push(stripped);
-      const short = rawTitle.replace(/[（(].*?[）)]/g, '').trim();
-      if (short && short !== rawTitle && short !== stripped) cleanTitles.push(short);
-
-      let lrc = '';
-      for (const title of cleanTitles) {
-        try {
-          const r = await fetch(`https://lrclib.net/api/get?artist_name=${encodeURIComponent(artist || '')}&track_name=${encodeURIComponent(title)}`);
-          if (r.ok) {
-            const j = await r.json();
-            if (j?.syncedLyrics) { lrc = j.syncedLyrics; break; }
-            if (j?.plainLyrics) { lrc = j.plainLyrics; break; }
-          }
-        } catch { /* next */ }
-      }
-
-      if (!lrc) { this._lyrics = []; return; }
-      this._lyrics = [];
-      for (const line of lrc.split('\n')) {
-        const m = line.match(/\[(\d{2,}):(\d{2})(?:\.(\d{2,3}))?\](.*)/);
-        if (m) { const t = parseInt(m[1])*60 + parseInt(m[2]) + (parseInt(m[3]||'0')/(m[3]?.length===3?1000:100)); const txt = m[4].trim(); if (txt) this._lyrics.push({ time: t, txt }); }
-      }
-      this._lyrics.sort((a, b) => a.time - b.time);
-    } catch { this._lyrics = []; console.warn('[Settings] Lyrics parse failed for:', song?.name); }
+    this._lyrics = await fetchSyncedLrcLyrics(song);
   }
 
-  _fmtTime(s) { const m = Math.floor(s / 60); const sec = Math.floor(s % 60); return `${m}:${String(sec).padStart(2, '0')}`; }
+  _fmtTime(s) { return formatMusicPlaybackTime(s); }
 
-  _findLyricIndex(time) {
-    const lyrics = this._lyrics;
-    if (!lyrics?.length) return -1;
-    let lo = 0, hi = lyrics.length - 1, idx = -1;
-    while (lo <= hi) {
-      const mid = (lo + hi) >>> 1;
-      if (lyrics[mid].time <= time) { idx = mid; lo = mid + 1; }
-      else { hi = mid - 1; }
-    }
-    return idx;
-  }
+  _findLyricIndex(time) { return findSyncedLyricLineIndex(this._lyrics, time); }
 
   _updateLyricsWindow(text, sub) {
     let el = this._lyricEl;
@@ -2097,19 +1947,7 @@ class SettingsPanel extends HTMLElement {
     }
   }
 
-  _getSvgIcon(name) {
-    const icons = {
-      shuffle: `<svg viewBox="0 0 24 24"><path d="M10.59 9.17L5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41l-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z"/></svg>`,
-      prev: `<svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>`,
-      play: `<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>`,
-      pause: `<svg viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>`,
-      next: `<svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>`,
-      loop: `<svg viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/></svg>`,
-      minimize: `<svg viewBox="0 0 24 24"><path d="M19 13H5v-2h14v2z"/></svg>`,
-      close: `<svg viewBox="0 0 24 24"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>`
-    };
-    return icons[name] || '';
-  }
+  _getSvgIcon(name) { return getMusicLyricSvgIcon(name); }
 
   _buildLyricControls(el) {
     el.innerHTML = `
@@ -2315,116 +2153,11 @@ class SettingsPanel extends HTMLElement {
   }
 
   _makeDraggable(el) {
-    let dragging = false, sx, sy, dx, dy, raf;
-    const onDown = e => {
-      if (e.target.closest('button') || e.target.tagName === 'INPUT') return;
-      dragging = true;
-      const r = el.getBoundingClientRect();
-      if (!el.classList.contains('dragging')) {
-        el.style.left = r.left + 'px';
-        el.style.top = r.top + 'px';
-        el.style.transform = 'none';
-        el.style.bottom = 'auto';
-        el.style.right = 'auto';
-        el.classList.add('dragging');
-      }
-      const evt = e.touches ? e.touches[0] : e;
-      sx = evt.clientX;
-      sy = evt.clientY;
-      dx = parseFloat(el.style.left) || r.left;
-      dy = parseFloat(el.style.top) || r.top;
-    };
-    const onMove = e => {
-      if (!dragging) return;
-      e.preventDefault();
-      const evt = e.touches ? e.touches[0] : e;
-      const nx = dx + evt.clientX - sx;
-      const ny = dy + evt.clientY - sy;
-      if (raf) return;
-      raf = requestAnimationFrame(() => {
-        el.style.left = `${nx}px`;
-        el.style.top = `${ny}px`;
-        raf = null;
-      });
-    };
-    const onUp = () => {
-      if (!dragging) return;
-      dragging = false;
-      el.classList.remove('dragging');
-    };
-
-    el.addEventListener('mousedown', onDown);
-    el.addEventListener('touchstart', onDown, { passive: false });
-    document.addEventListener('mousemove', onMove);
-    document.addEventListener('touchmove', onMove, { passive: false });
-    document.addEventListener('mouseup', onUp);
-    document.addEventListener('touchend', onUp);
-
     this._dragCleanup = this._dragCleanup || [];
-    this._dragCleanup.push(
-      () => el.removeEventListener('mousedown', onDown),
-      () => el.removeEventListener('touchstart', onDown),
-      () => document.removeEventListener('mousemove', onMove),
-      () => document.removeEventListener('touchmove', onMove),
-      () => document.removeEventListener('mouseup', onUp),
-      () => document.removeEventListener('touchend', onUp)
-    );
+    this._dragCleanup.push(...bindFloatingLyricWindowDrag(el));
   }
 }
 
-export function applyLocalSettings(settings = stateManager.getSub('_ui').settings) {
-  const s = mergeSettings(settings);
-  const root = document.documentElement;
-  root.style.setProperty('--font-body', s.fontFamily);
-  root.style.setProperty('--text-base', `${s.fontSize}px`);
-  root.style.setProperty('--chat-font-size', `${s.fontSize}px`);
-  root.style.setProperty('--chat-line-height', String(s.lineHeight));
-  root.style.setProperty('--leading-relaxed', String(s.lineHeight));
-  root.style.setProperty('--chat-max-w', `${s.chatMaxWidth}px`);
-  root.style.setProperty('--text-primary', s.textColor);
-  root.style.setProperty('--c-shuiro', s.accentColor);
-  root.style.setProperty('--c-kin', s.goldColor);
-  // 主题基调通道 + 墨印卷册 UI Surface 令牌 + 文本美化色：随主题整体切换
-  const preset = THEME_PRESETS[s.themePreset] || THEME_PRESETS.konoha;
-  const ui = preset.ui || THEME_PRESETS.konoha.ui;
-  root.style.setProperty('--ink-deep-rgb', preset.inkDeep);
-  root.style.setProperty('--ink-rgb', preset.ink);
-  root.style.setProperty('--paper-rgb', preset.paper);
-  root.style.setProperty('--washi-rgb', preset.washi);
-  root.style.setProperty('--chat-dialogue-color', preset.dialogueColor);
-  root.style.setProperty('--chat-thought-color', preset.thoughtColor);
-  root.style.setProperty('--chat-mark-color', preset.markColor);
-  root.style.setProperty('--ui-canvas', ui.canvas);
-  root.style.setProperty('--ui-surface-1', ui.surface1);
-  root.style.setProperty('--ui-surface-2', ui.surface2);
-  root.style.setProperty('--ui-surface-elevated', ui.elevated);
-  root.style.setProperty('--ui-backdrop', ui.backdrop);
-  root.style.setProperty('--ui-border', ui.border);
-  root.style.setProperty('--ui-border-strong', ui.borderStrong);
-  root.style.setProperty('--ui-ink', ui.ink);
-  root.style.setProperty('--ui-ink-muted', ui.inkMuted);
-  root.style.setProperty('--ui-ink-faint', ui.inkFaint);
-  root.style.setProperty('--ui-accent', s.accentColor || preset.accentColor);
-  root.style.setProperty('--ui-accent-ink', ui.accentInk);
-  root.style.setProperty('--ui-gold', s.goldColor || preset.goldColor);
-  root.style.setProperty('--ui-state-on', ui.stateOn);
-  root.style.setProperty('--ui-state-always', ui.stateAlways);
-  root.style.setProperty('--ui-state-danger', ui.stateDanger);
-  root.style.setProperty('--ui-shadow', ui.shadow);
-  root.style.setProperty('--ui-color-scheme', ui.colorScheme);
-  root.dataset.theme = s.themePreset;
-  root.dataset.colorScheme = ui.colorScheme;
-  document.body.style.backgroundColor = s.backgroundColor;
-  document.body.dataset.bgMode = 'image';
-  if (s.backgroundImage && s.backgroundImage !== 'img/bg-home.png') {
-    document.body.style.setProperty('--custom-bg-image', `url("${s.backgroundImage}")`);
-  } else {
-    document.body.style.removeProperty('--custom-bg-image');
-  }
-  document.body.style.setProperty('--custom-bg-opacity', String(s.backgroundOpacity));
-  document.body.dataset.aiCardStyle = s.aiCardStyle;
-  document.body.dataset.paragraphIndent = String(s.paragraphIndent);
-}
-
+export { applyLocalSettings };
 customElements.define('settings-panel', SettingsPanel);
 export default SettingsPanel;
