@@ -410,6 +410,34 @@ export const lingXiCompanionStyles = `
     .new-chat-actions .approval-button { min-width: 0; min-height: 40px; padding-inline: 8px; }
   }
 
+  @media (max-width: 420px) {
+    :host {
+      right: 8px;
+      bottom: calc(var(--statusbar-h, 40px) + env(safe-area-inset-bottom, 0px) + 8px);
+      width: 44px;
+      height: 44px;
+    }
+    .pet-button {
+      width: 44px;
+      height: 44px;
+      opacity: 0.9;
+    }
+    .pet-image {
+      width: 44px;
+      height: 44px;
+    }
+    .pet-signal {
+      top: 1px;
+      right: 1px;
+      width: 10px;
+      height: 10px;
+    }
+    .panel {
+      left: 4px;
+      right: 4px;
+    }
+  }
+
   @media (max-height: 520px) and (min-width: 769px) {
     .panel {
       height: calc(100dvh - var(--topbar-h, 56px) - var(--statusbar-h, 30px) - 16px);

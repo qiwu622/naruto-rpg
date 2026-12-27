@@ -230,16 +230,33 @@
 .logo-image-small {
   height: 62px;
   width: auto;
+  max-width: 110px;
   object-fit: contain;
   vertical-align: middle;
   margin: -12px -6px -12px -4px;
+  /* 防止加载中或断网时 alt 文字继承父级 28px 字号撑爆顶栏 */
+  font-size: 0;
+  color: transparent;
+  overflow: hidden;
   /* 保留原图金笔与朱色漩涡，提高对比，并用暗光晕托起笔画。 */
   filter: saturate(1.25) contrast(1.18) brightness(1.12) drop-shadow(0 0 6px rgba(217,85,59,0.35));
   mix-blend-mode: screen; /* 滤除暗色部分，只保留发光的高亮结构 */
   opacity: 1;
 }
+.logo-fallback-title {
+  font-family: var(--font-title);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
 @media (max-width: 768px) {
-  .logo-image-small { height: 54px; margin: -10px -8px -10px -4px; }
+  .logo-image-small { height: 54px; max-width: 92px; margin: -10px -8px -10px -4px; }
+}
+@media (max-width: 400px) {
+  .logo-image-small { height: 42px; max-width: 70px; margin: -6px -6px -6px -4px; }
+  .logo-fallback-title { font-size: 13px; letter-spacing: 1px; }
 }
 
 .logo-image-large {

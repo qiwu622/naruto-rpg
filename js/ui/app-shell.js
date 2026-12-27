@@ -66,7 +66,7 @@ class AppShell {
     this.element.innerHTML = `
       <header class="app-topbar">
         <div class="topbar-left">
-          <span class="topbar-logo${nativeAndroid ? ' topbar-logo--app' : ''}"><img src="${nativeAndroid ? '/img/app-mark.png' : 'img/logo.png'}" class="${nativeAndroid ? 'app-brand-mark' : 'logo-image-small'}" alt="忍者手记">${nativeAndroid ? '<span>忍者手记</span>' : ''}</span>
+          <span class="topbar-logo${nativeAndroid ? ' topbar-logo--app' : ''}"><img src="${nativeAndroid ? '/img/app-mark.png' : 'img/logo-topbar.webp'}" class="${nativeAndroid ? 'app-brand-mark' : 'logo-image-small'}" alt="忍者手记">${nativeAndroid ? '<span>忍者手记</span>' : ''}</span>
         </div>
         <div class="topbar-right" aria-label="界面切换">
           ${multiplayerEntryVisible ? '<button class="topbar-btn topbar-btn--multiplayer" id="btn-multiplayer" title="双人联机" aria-pressed="false"><span aria-hidden="true">双</span><span class="topbar-btn-label">联机</span></button><span class="topbar-divider"></span>' : ''}
@@ -143,6 +143,17 @@ class AppShell {
       this._syncEnterKeyMode();
       textarea.focus({ preventScroll: true });
     });
+    const topbarLogoImg = this.element.querySelector('.logo-image-small');
+    if (topbarLogoImg) {
+      topbarLogoImg.addEventListener('error', () => {
+        const host = topbarLogoImg.closest('.topbar-logo');
+        if (host && !host.querySelector('.logo-fallback-title')) {
+          topbarLogoImg.remove();
+          host.innerHTML = '<span class="logo-seal" aria-hidden="true">忍</span><span class="logo-fallback-title">忍者手记</span>';
+        }
+      }, { once: true });
+    }
+
     textarea.addEventListener('keydown', (e) => {
       if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && this._enterKeyMode === 'send') {

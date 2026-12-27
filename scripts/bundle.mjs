@@ -119,11 +119,16 @@ function imageToDataURI(filePath) {
 function buildAssetMap() {
   const assetMap = new Map(Object.entries(EXTERNAL_ASSET_URLS));
 
-  // 本地内联 (地图)
+  // 本地内联 (地图 + 顶栏轻量小 Logo)
   const mapPath = path.join(ROOT, 'assets/map.jpg');
   const mapDataURI = imageToDataURI(mapPath);
   if (mapDataURI) {
     assetMap.set('assets/map.jpg', mapDataURI);
+  }
+  const topbarLogoPath = path.join(ROOT, 'img/logo-topbar.webp');
+  const topbarLogoURI = imageToDataURI(topbarLogoPath);
+  if (topbarLogoURI) {
+    assetMap.set('img/logo-topbar.webp', topbarLogoURI);
   }
 
   return assetMap;

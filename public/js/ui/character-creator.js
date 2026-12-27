@@ -1587,6 +1587,29 @@ class CharacterCreator extends HTMLElement {
         .prototype-switcher span { min-width:0; }
         .creator-notice { left:12px; right:88px; bottom:calc(var(--statusbar-h,30px) + 74px); }
       }
+      @media (max-width:420px) {
+        .creator { padding:14px 10px 92px; }
+        .creator-header { gap:10px; margin-bottom:14px; padding-bottom:14px; }
+        .creator-brand { gap:10px; }
+        .creator-seal { width:38px; height:38px; font-size:18px; border-radius:8px; }
+        .creator-kicker { font-size:9px; letter-spacing:1.5px; }
+        h1 { font-size:clamp(19px, 6.6vw, 23px); letter-spacing:1.5px; margin-top:3px; }
+        .creator-header-actions { flex-direction:row; align-items:center; justify-content:space-between; gap:8px; }
+        .progress-ring { width:38px; height:38px; flex:0 0 auto; }
+        .progress-ring>span { font-size:11px; }
+        .creator-header-actions .ghost-btn { flex:1; min-width:0; justify-content:center; padding:8px 10px; font-size:12px; }
+        .persona-panel { padding:11px 10px; gap:8px; margin-bottom:12px; }
+        .persona-row { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px; }
+        .persona-row .persona-select { min-width:0; width:100%; padding-inline:8px; font-size:13px; }
+        .persona-save-row { flex-direction:column; align-items:stretch; gap:7px; }
+        .persona-save-row .persona-name { width:100%; min-width:0; font-size:13px; }
+        .persona-save-row button { width:100%; justify-content:center; }
+        .persona-hint { font-size:10.5px; line-height:1.45; }
+        .stage-rail { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:4px; padding:6px; margin-bottom:10px; overflow:visible; }
+        .rail-step { width:100%; justify-content:center; padding:5px 0; }
+        .rail-step>span { width:28px; height:28px; font-size:12px; }
+        .editor-panel,.composer-editor { padding:15px 11px; }
+      }
     `;
   }
 }

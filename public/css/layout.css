@@ -1007,4 +1007,51 @@ body[data-bg-mode="image"] {
   }
 }
 
+/* ── 超窄内嵌视口（如手机端 SillyTavern 278px 聊天气泡未开全屏时） ──── */
+@media (max-width: 400px) {
+  .app-topbar {
+    padding: 0 6px;
+    gap: 4px;
+  }
+  .topbar-logo {
+    gap: 6px;
+  }
+  .topbar-right {
+    max-width: calc(100% - 62px);
+    padding-right: 2px;
+    gap: 2px;
+    mask-image: none;
+    -webkit-mask-image: none;
+  }
+  /* 超窄气泡内本身已是手机宽度，隐藏桌面“手机预览”与受限的原生“屏幕全屏”，突出“网页全屏”等核心操作 */
+  .topbar-btn--mobile,
+  .topbar-btn--fullscreen {
+    display: none !important;
+  }
+  .topbar-btn {
+    min-width: 38px;
+    height: 40px;
+    padding: 3px 4px;
+    gap: 2px;
+  }
+  .topbar-btn svg {
+    width: 15px;
+    height: 15px;
+  }
+  .topbar-btn .topbar-btn-label {
+    font-size: 9.5px;
+    letter-spacing: 0;
+  }
+  .topbar-btn--zen {
+    border-color: rgba(212, 181, 111, 0.28);
+    background: rgba(212, 181, 111, 0.07);
+    color: #ead3a8;
+  }
+  .app-statusbar {
+    padding-inline: 8px;
+    font-size: 10.5px;
+    gap: 1px 6px;
+  }
+}
+
 @keyframes spin { to { transform: rotate(360deg); } }
