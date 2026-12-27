@@ -255,6 +255,19 @@ export function buildTavernLoaderHtml({ serverOrigin = DEFAULT_TAVERN_ASSET_ORIG
         var maxAttempts = 3;
         function run(attempt) {
           return tryBootAttempt(attempt).catch(function(err) {
+            // 若浏览器 ES Module Map 已缓存了传递依赖（entry/canon）的断流失败，自动重置一次 srcdoc 清空模块映射
+            try {
+              var autoReloadKey = '__naruto_tavern_autoreload__';
+              var reloaded = Number(sessionStorage.getItem(autoReloadKey) || '0');
+              if (reloaded < 2 && window.frameElement && window.frameElement.srcdoc) {
+                sessionStorage.setItem(autoReloadKey, String(reloaded + 1));
+                if (statusEl) statusEl.textContent = '网络波动，正在重新展开卷轴 (' + (reloaded + 1) + '/2)...';
+                setTimeout(function() {
+                  window.frameElement.srcdoc = window.frameElement.srcdoc;
+                }, 600);
+                return new Promise(function() {});
+              }
+            } catch (e) {}
             if (attempt + 1 < maxAttempts) {
               if (statusEl) statusEl.textContent = '网络波动，正在自动重连 (' + (attempt + 1) + '/' + (maxAttempts - 1) + ')...';
               return new Promise(function(r) { setTimeout(r, 700); }).then(function() {
@@ -267,6 +280,7 @@ export function buildTavernLoaderHtml({ serverOrigin = DEFAULT_TAVERN_ASSET_ORIG
 
         run(0)
           .then(function() {
+            try { sessionStorage.removeItem('__naruto_tavern_autoreload__'); } catch (e) {}
             var bootOverlay = document.getElementById('naruto-tavern-boot');
             if (bootOverlay) {
               bootOverlay.style.opacity = '0';
