@@ -1,9 +1,9 @@
 import { eventBus } from './event-bus.js';
-import { isNativeAndroidApp } from './runtime-platform.js';
+import { isNativeAndroidApp, isTavernRuntime, resolveTavernBridge } from './runtime-platform.js';
 import { fetchAI } from './native-ai-fetch.js';
 import { applyDeepSeekRequest, isDeepSeekMode, prepareDeepSeekMessages, DEEPSEEK_MODEL } from './deepseek-mode.js';
 
-export const isTavernEnv = typeof globalThis !== 'undefined' && typeof globalThis.generate === 'function';
+export const isTavernEnv = isTavernRuntime();
 // 浏览器版默认可使用同源代理；酒馆 iframe 没有本项目服务端，必须直连酒馆桥接 API。
 const USE_PROXY = typeof location !== 'undefined' && !isTavernEnv && !isNativeAndroidApp();
 
@@ -855,6 +855,10 @@ class TavernAdapter extends AIAdapter {
   }
 
   async chat(messages, options = {}) {
+    const bridge = resolveTavernBridge() || globalThis;
+    if (typeof bridge.generateRaw !== 'function') {
+      throw new Error('酒馆生成失败: 未检测到酒馆助手 (JS-Slash-Runner) generateRaw 接口，请确认已在酒馆启用酒馆助手扩展');
+    }
     const opts = this._buildOptions(messages, false, options);
     const generationId = globalThis.crypto?.randomUUID?.()
       || `naruto-request-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -863,7 +867,7 @@ class TavernAdapter extends AIAdapter {
     const aborted = new Promise((_, reject) => { rejectOnAbort = reject; });
     const abortGeneration = () => {
       try {
-        const result = globalThis.stopGenerationById?.(generationId);
+        const result = bridge.stopGenerationById?.(generationId);
         if (result && typeof result.catch === 'function') result.catch(() => {});
       } catch { /* best-effort stop for older Tavern bridges */ }
       rejectOnAbort(createCancelledError(options.signal?.reason));
@@ -871,7 +875,7 @@ class TavernAdapter extends AIAdapter {
     try {
       if (options.signal?.aborted) abortGeneration();
       else options.signal?.addEventListener('abort', abortGeneration, { once: true });
-      const result = await Promise.race([Promise.resolve(globalThis.generateRaw(opts)), aborted]);
+      const result = await Promise.race([Promise.resolve(bridge.generateRaw(opts)), aborted]);
       return typeof result === 'string' ? result : (result?.content || result?.text || JSON.stringify(result));
     } catch (e) {
       if (options.signal?.aborted || e?.isCancelled) throw createCancelledError(options.signal?.reason || e);
@@ -882,19 +886,24 @@ class TavernAdapter extends AIAdapter {
   }
 
   async chatStream(messages, options = {}, onChunk) {
+    const bridge = resolveTavernBridge() || globalThis;
+    if (typeof bridge.generateRaw !== 'function') {
+      throw new Error('酒馆流式生成失败: 未检测到酒馆助手 (JS-Slash-Runner) generateRaw 接口，请确认已在酒馆启用酒馆助手扩展');
+    }
     const abortScope = createRequestAbortScope(options.signal);
     const generationId = globalThis.crypto?.randomUUID?.()
       || `naruto-stream-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    const EV = globalThis.iframe_events?.STREAM_TOKEN_RECEIVED_INCREMENTALLY
+    const EV = bridge.iframe_events?.STREAM_TOKEN_RECEIVED_INCREMENTALLY
+      ?? globalThis.iframe_events?.STREAM_TOKEN_RECEIVED_INCREMENTALLY
       ?? 'js_stream_token_received_incrementally';
     let fullContent = '';
     const h = (chunk, id) => {
-      if (abortScope.signal.aborted || id !== generationId || !chunk) return;
+      if (abortScope.signal.aborted || (id != null && id !== generationId) || !chunk) return;
       fullContent += chunk;
       onChunk?.(chunk);
     };
-    const eo = globalThis.eventOn;
-    const removeListener = globalThis.eventRemoveListener;
+    const eo = bridge.eventOn || globalThis.eventOn;
+    const removeListener = bridge.eventRemoveListener || globalThis.eventRemoveListener;
     const opts = this._buildOptions(messages, true, options);
     opts.generation_id = generationId;
     let unsubscribe = null;
@@ -903,7 +912,7 @@ class TavernAdapter extends AIAdapter {
     const aborted = new Promise((_, reject) => { rejectOnAbort = reject; });
     const stopGeneration = () => {
       try {
-        const result = globalThis.stopGenerationById?.(generationId);
+        const result = bridge.stopGenerationById?.(generationId);
         if (result && typeof result.catch === 'function') result.catch(() => {});
       } catch { /* best-effort stop for older Tavern bridges */ }
     };
@@ -924,7 +933,7 @@ class TavernAdapter extends AIAdapter {
         else if (typeof removeListener === 'function') unsubscribe = () => removeListener(EV, h);
       }
       abortScope.signal.addEventListener('abort', abortGeneration, { once: true });
-      const generation = Promise.resolve(globalThis.generateRaw(opts));
+      const generation = Promise.resolve(bridge.generateRaw(opts));
       if (abortScope.signal.aborted) abortGeneration();
       const result = await Promise.race([generation, aborted]);
       if (abortScope.signal.aborted) throw createCancelledError(abortScope.signal.reason);
@@ -1676,6 +1685,7 @@ export class AIClient {
     this._config = { ...config, apiUrl: normalizedApiUrl };
     this._useProxy = backend !== 'tavern'
       && config.useProxy === true
+      && !isTavernRuntime()
       && !isNativeAndroidApp()
       && !isLocalNetworkApiUrl(normalizedApiUrl);
 

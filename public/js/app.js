@@ -175,7 +175,7 @@ class NarutoRPGApp {
     this._musicPlayerStateCleanup ||= bindMusicFloatingPlayer(musicPlayback);
 
     appShell.init(container);
-    if (!isNativeAndroidApp()) void this._checkRuntimeBuild();
+    if (!isNativeAndroidApp() && usesProjectServerFeatures()) void this._checkRuntimeBuild();
     if (!container.querySelector('lingxi-companion')) {
       container.appendChild(document.createElement('lingxi-companion'));
     }

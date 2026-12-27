@@ -1,3 +1,5 @@
+import { usesProjectServerFeatures } from '../core/runtime-platform.js';
+
 // Service Worker 通知管理器
 class SWNotifier {
   constructor() {
@@ -5,7 +7,9 @@ class SWNotifier {
   }
 
   _init() {
-    if (!('serviceWorker' in navigator)) return;
+    if (!usesProjectServerFeatures() || !('serviceWorker' in navigator)) return;
+    if (typeof location !== 'undefined' && !/^https?:$/i.test(location.protocol || '')) return;
+    if (typeof location !== 'undefined' && String(location.href || '').startsWith('about:')) return;
 
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       this._showUpdateNotification();

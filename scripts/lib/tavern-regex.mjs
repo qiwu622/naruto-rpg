@@ -59,5 +59,5 @@ export function createRegexScript({ scriptName, findRegex, replaceString, placem
  * @returns {string}
  */
 export function wrapHtmlAsCodeBlock(html) {
-  return '\n```\n' + html + '\n```';
+  return '\n```html\n' + html + '\n```';
 }

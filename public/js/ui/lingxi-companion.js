@@ -15,12 +15,12 @@ const QUICK_ACTIONS = Object.freeze([
 ]);
 
 const PET_IMAGES = Object.freeze({
-  idle: '/img/lingxi/idle.webp',
-  listening: '/img/lingxi/listening.webp',
-  thinking: '/img/lingxi/listening.webp',
-  working: '/img/lingxi/working.webp',
-  error: '/img/lingxi/working.webp',
-  sleeping: '/img/lingxi/sleeping.webp'
+  idle: 'img/lingxi/idle.webp',
+  listening: 'img/lingxi/listening.webp',
+  thinking: 'img/lingxi/listening.webp',
+  working: 'img/lingxi/working.webp',
+  error: 'img/lingxi/working.webp',
+  sleeping: 'img/lingxi/sleeping.webp'
 });
 
 const POSITION_STORAGE_KEY = 'naruto_lingxi_position_v1';
@@ -324,7 +324,7 @@ class LingXiCompanion extends HTMLElement {
         <section class="panel" id="lingxi-panel" role="dialog" aria-label="灵希助手" hidden>
           <header class="panel-header">
             <button class="profile-button" type="button" title="查看灵希档案" aria-label="查看灵希档案">
-              <img src="/img/lingxi/avatar.webp" alt="">
+              <img src="img/lingxi/avatar.webp" alt="">
             </button>
             <div class="identity"><strong>灵希</strong><span>听风之灵 · 特别上忍</span></div>
             <div class="header-actions">
@@ -388,7 +388,7 @@ class LingXiCompanion extends HTMLElement {
               <strong id="lingxi-profile-title">灵希 · 听风之灵</strong>
               <button class="icon-button profile-close" type="button" title="关闭档案" aria-label="关闭档案">${icon('close', 18)}</button>
             </header>
-            <img class="profile-image" src="/img/lingxi/profile.webp" alt="灵希角色设定图">
+            <img class="profile-image" src="img/lingxi/profile.webp" alt="灵希角色设定图">
           </section>
         </div>
 
@@ -923,7 +923,7 @@ class LingXiCompanion extends HTMLElement {
       if (message.role === 'assistant') {
         const avatar = document.createElement('img');
         avatar.className = 'message-avatar';
-        avatar.src = '/img/lingxi/avatar.webp';
+        avatar.src = 'img/lingxi/avatar.webp';
         avatar.alt = '';
         row.appendChild(avatar);
       }
@@ -951,7 +951,7 @@ class LingXiCompanion extends HTMLElement {
       row.className = 'message assistant';
       const avatar = document.createElement('img');
       avatar.className = 'message-avatar';
-      avatar.src = '/img/lingxi/avatar.webp';
+      avatar.src = 'img/lingxi/avatar.webp';
       avatar.alt = '';
       const bubble = document.createElement('div');
       bubble.className = 'bubble';
@@ -970,7 +970,7 @@ class LingXiCompanion extends HTMLElement {
         row.className = 'message assistant streaming-message';
         const avatar = document.createElement('img');
         avatar.className = 'message-avatar';
-        avatar.src = '/img/lingxi/avatar.webp';
+        avatar.src = 'img/lingxi/avatar.webp';
         avatar.alt = '';
         const bubble = document.createElement('div');
         bubble.className = 'bubble streaming-bubble';

@@ -60,10 +60,19 @@ export function writeRegexToCard(cardPath, regexScript, { mode, updateCharaChunk
     }
   }
 
-  const { base64, rawJson } = encodeCardPayload(card);
+  const { base64 } = encodeCardPayload(card);
+  const v2Card = {
+    ...card,
+    spec: 'chara_card_v2',
+    spec_version: '2.0',
+  };
+  const { base64: v2Base64 } = encodeCardPayload(v2Card);
   /** @type {Record<string, string>} */
-  const updates = { ccv3: base64 };
-  if (updateCharaChunk) updates.chara = rawJson;
+  const updates = {
+    ccv3: base64,
+    // 同时以标准 Base64 覆盖 chara 块，避免残留历史几十 MB 的旧版正则并保持 V2/V3 一致
+    ...(texts.chara != null || updateCharaChunk ? { chara: v2Base64 } : {}),
+  };
 
   fs.writeFileSync(cardPath, replaceTextChunks(png, updates));
 }

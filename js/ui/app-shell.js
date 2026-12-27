@@ -19,7 +19,7 @@ import { createShinobiDailyTrigger } from './shinobi-daily-modal.js';
 import { createTurnReceiptCard } from './turn-receipt-card.js';
 import { extractStoryStatusBlocks, restoreStoryStatusBlocks } from './story-status-bar.js';
 import { atmosphereManager } from './atmosphere-manager.js';
-import { isNativeAndroidApp, isMultiplayerEntryVisible } from '../core/runtime-platform.js';
+import { isNativeAndroidApp, isMultiplayerEntryVisible, usesProjectServerFeatures } from '../core/runtime-platform.js';
 import {
   actionSubmissionUnavailableMessage,
   canSubmitProjectedAction,
@@ -61,11 +61,12 @@ class AppShell {
   _renderShell() {
     const multiplayerEntryVisible = isMultiplayerEntryVisible();
     const nativeAndroid = isNativeAndroidApp();
+    const showAccountBtn = nativeAndroid || usesProjectServerFeatures();
     this.element.classList.toggle('app-shell--android', nativeAndroid);
     this.element.innerHTML = `
       <header class="app-topbar">
         <div class="topbar-left">
-          <span class="topbar-logo${nativeAndroid ? ' topbar-logo--app' : ''}"><img src="${nativeAndroid ? '/img/app-mark.png' : '/img/logo.png'}" class="${nativeAndroid ? 'app-brand-mark' : 'logo-image-small'}" alt="忍者手记">${nativeAndroid ? '<span>忍者手记</span>' : ''}</span>
+          <span class="topbar-logo${nativeAndroid ? ' topbar-logo--app' : ''}"><img src="${nativeAndroid ? '/img/app-mark.png' : 'img/logo.png'}" class="${nativeAndroid ? 'app-brand-mark' : 'logo-image-small'}" alt="忍者手记">${nativeAndroid ? '<span>忍者手记</span>' : ''}</span>
         </div>
         <div class="topbar-right" aria-label="界面切换">
           ${multiplayerEntryVisible ? '<button class="topbar-btn topbar-btn--multiplayer" id="btn-multiplayer" title="双人联机" aria-pressed="false"><span aria-hidden="true">双</span><span class="topbar-btn-label">联机</span></button><span class="topbar-divider"></span>' : ''}
@@ -87,7 +88,7 @@ class AppShell {
           <button class="topbar-btn topbar-btn--settings" id="btn-settings" title="设置">${icon('settings')}<span class="topbar-btn-label">设置</span></button>
           <span class="topbar-divider"></span>
           <button class="topbar-btn" id="btn-save-library" title="本地存档库：个人存档与联机房间">${icon('book-open')}<span class="topbar-btn-label">存档</span></button>
-          <button class="topbar-btn topbar-btn--profile" id="btn-profile" title="个人中心">${icon('user')}<span class="topbar-btn-label">${isNativeAndroidApp() ? '个人' : '账户'}</span></button>
+          ${showAccountBtn ? `<button class="topbar-btn topbar-btn--profile" id="btn-profile" title="个人中心">${icon('user')}<span class="topbar-btn-label">${nativeAndroid ? '个人' : '账户'}</span></button>` : ''}
         </div>
       </header>
 
@@ -1896,7 +1897,7 @@ class AppShell {
     return escAttr(value);
   }
 
-  /* 网页全屏：用 CSS 把 #app 撑满视口，隐藏顶栏/状态栏/侧栏（不依赖浏览器 Fullscreen API） */
+  /* 网页全屏：用 CSS 把 #app 撑满视口，并在酒馆同源 iframe 中将外层宿主 iframe 展开至全屏（脱离手机端窄聊天气泡） */
   _toggleZenMode() {
     const app = this.element.closest('#app') || this.element;
     if (!app) return;
@@ -1905,12 +1906,28 @@ class AppShell {
     if (isZen) {
       // 保存旧样式
       this._savedAppStyle = app.style.cssText;
-      app.style.cssText = 'position:fixed;top:0;left:0;width:100vw;height:100vh;z-index:9999;border:none;border-radius:0;';
+      this._savedBodyHeight = document.body?.style?.height || '';
+      app.style.cssText = 'position:fixed;top:0;left:0;width:100vw;height:100dvh;z-index:9999;border:none;border-radius:0;';
+      if (document.body) document.body.style.height = '100dvh';
       this._closeMobileDrawers();
     } else {
       // 恢复旧样式
       app.style.cssText = this._savedAppStyle || '';
+      if (document.body) document.body.style.height = this._savedBodyHeight || '';
     }
+    try {
+      const hostFrame = window !== window.parent ? window.frameElement : null;
+      if (hostFrame) {
+        if (isZen) {
+          this._savedHostFrameStyle = hostFrame.style.cssText;
+          hostFrame.dataset.narutoZen = '1';
+          hostFrame.style.cssText = 'position:fixed !important;inset:0 !important;top:0 !important;left:0 !important;width:100vw !important;height:100dvh !important;max-width:none !important;max-height:none !important;z-index:2147483640 !important;border:none !important;margin:0 !important;background:#0d0b0a !important;';
+        } else {
+          delete hostFrame.dataset.narutoZen;
+          hostFrame.style.cssText = this._savedHostFrameStyle || '';
+        }
+      }
+    } catch { /* cross-origin parent frame keeps internal zen mode */ }
   }
 
   /* 屏幕全屏：调用浏览器原生全屏 API（含 webkit/ms 兼容） + 隐藏游戏顶栏 */
@@ -2174,7 +2191,7 @@ class AppShell {
       <div class="api-setup">
         <div class="api-layout">
           <section class="api-hero" aria-label="开局引导">
-            <div class="api-setup-title${isNativeAndroidApp() ? ' api-setup-title--app' : ''}"><img src="${isNativeAndroidApp() ? '/img/app-mark.png' : '/img/logo.png'}" class="${isNativeAndroidApp() ? 'app-brand-mark' : 'logo-image-large'}" alt="忍者手记">${isNativeAndroidApp() ? '<h1 class="app-brand-name">忍者手记</h1>' : ''}</div>
+            <div class="api-setup-title${isNativeAndroidApp() ? ' api-setup-title--app' : ''}"><img src="${isNativeAndroidApp() ? '/img/app-mark.png' : 'img/logo.png'}" class="${isNativeAndroidApp() ? 'app-brand-mark' : 'logo-image-large'}" alt="忍者手记">${isNativeAndroidApp() ? '<h1 class="app-brand-name">忍者手记</h1>' : ''}</div>
             <div class="api-setup-subtitle">${fromSettings ? '重新校准通灵契约，切换叙事核心与模型' : isNativeAndroidApp() ? '写下属于你的忍者故事' : '从火影之路开始，感受火之意志和爱与羁绊的力量'}</div>
             <div class="api-feature-row">
               <span>自动时间线</span>

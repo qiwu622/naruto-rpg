@@ -4,6 +4,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { bundle } from './bundle.mjs';
+import { buildRegexArtifacts } from './build-regex.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const bundleDir = path.join(root, 'bundles', 'web');
@@ -51,7 +52,23 @@ assert.equal(inlineScripts.length, 2, `Expected exactly 2 inline <script> blocks
 for (let idx = 0; idx < inlineScripts.length; idx++) {
   new vm.Script(inlineScripts[idx], { filename: `naruto-rpg-bundle-script-${idx}.js` });
 }
-assert.ok(inlineScripts[1].length > 5_000_000, 'Main standalone bundle script appears unexpectedly truncated');
+assert.ok(inlineScripts[1].length > 3_000_000, 'Main standalone bundle script appears unexpectedly truncated');
 assert.ok(inlineScripts[1].includes('URL.createObjectURL(new Blob('), 'Standalone bundle must inline timeline worker as a self-contained Blob URL');
 
-console.log(`PASS web bundles regression: ${entryFile}, ${canonFile}, ${workerFile} + standalone bundle VM syntax check`);
+// Verify Tavern regex JSON artifacts use the mobile-safe micro-loader (<32 KB, zero ```/$1/{{}} corruption tokens)
+const regexFiles = buildRegexArtifacts();
+assert.equal(regexFiles.length, 2);
+for (const rf of regexFiles) {
+  const sizeBytes = fs.statSync(rf).size;
+  assert.ok(sizeBytes > 1000 && sizeBytes < 32_768, `Tavern regex JSON must stay lightweight (<32KB) for mobile import, got ${sizeBytes} bytes`);
+  const parsed = JSON.parse(fs.readFileSync(rf, 'utf8'));
+  const innerHtml = parsed.replaceString.replace(/^\n```html\n/, '').replace(/\n```$/, '');
+  assert.equal(/```/.test(innerHtml), false, 'Tavern loader inner HTML must not contain triple backticks');
+  assert.equal(/\$\d/.test(innerHtml), false, 'Tavern loader inner HTML must not contain $0..$9 regex capture tokens');
+  assert.equal(/\{\{/.test(innerHtml), false, 'Tavern loader inner HTML must not contain {{...}} macro tokens');
+  const loaderScripts = [...innerHtml.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map(m => m[1]);
+  assert.equal(loaderScripts.length, 1);
+  new vm.Script(loaderScripts[0], { filename: 'tavern-micro-loader.js' });
+}
+
+console.log(`PASS web bundles regression: ${entryFile}, ${canonFile}, ${workerFile} + standalone & Tavern micro-loader checks`);

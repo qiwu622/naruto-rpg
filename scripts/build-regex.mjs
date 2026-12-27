@@ -11,7 +11,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { DIST_FILES } from './lib/paths.mjs';
+import { DIST_DIR, DIST_FILES } from './lib/paths.mjs';
+import { buildTavernLoaderHtml } from './lib/tavern-loader.mjs';
 import { createRegexScript, wrapHtmlAsCodeBlock } from './lib/tavern-regex.mjs';
 
 /**
@@ -34,16 +35,15 @@ const TARGETS = Object.freeze([
 ]);
 
 /**
- * 生成全部酒馆正则 JSON 产物。
+ * 生成全部酒馆正则 JSON 产物（使用 ~6KB 云端微加载器，避免手机端导入崩溃与酒馆正则篡改）。
+ * @param {{ serverOrigin?: string }} [options]
  * @returns {string[]} 生成的文件路径
  */
-export function buildRegexArtifacts() {
-  if (!fs.existsSync(DIST_FILES.bundleHtml)) {
-    throw new Error(`找不到 HTML 文件: ${DIST_FILES.bundleHtml}（请先运行 npm run bundle）`);
-  }
+export function buildRegexArtifacts(options = {}) {
+  fs.mkdirSync(DIST_DIR, { recursive: true });
 
-  console.log('📦 开始生成酒馆正则 JSON...');
-  const htmlContent = fs.readFileSync(DIST_FILES.bundleHtml, 'utf-8');
+  console.log('📦 开始生成酒馆正则 JSON (轻量云端加载器版)...');
+  const htmlContent = buildTavernLoaderHtml(options);
   const replaceString = wrapHtmlAsCodeBlock(htmlContent);
 
   const written = [];
@@ -56,8 +56,8 @@ export function buildRegexArtifacts() {
     });
 
     fs.writeFileSync(target.outFile, JSON.stringify(regexJson, null, 4), 'utf-8');
-    const size = fs.statSync(target.outFile).size;
-    console.log(`✅ 正则生成完毕: ${path.basename(target.outFile)} (大小: ${(size / 1024 / 1024).toFixed(2)} MB)`);
+    const sizeKb = fs.statSync(target.outFile).size / 1024;
+    console.log(`✅ 正则生成完毕: ${path.basename(target.outFile)} (大小: ${sizeKb.toFixed(1)} KB)`);
     written.push(target.outFile);
   }
   return written;

@@ -73,7 +73,8 @@ export function icon(name, size = 18) {
   }
   // Otherwise fallback to existing SVG sprite, but force 1.5px stroke for aesthetics
   const id = ICONS[name] || name;
-  return `<svg class="icon legacy-icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="img/icons.svg#${id}"/></svg>`;
+  const spriteHref = typeof document !== 'undefined' && document.getElementById?.(id) ? `#${id}` : `img/icons.svg#${id}`;
+  return `<svg class="icon legacy-icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="${spriteHref}"/></svg>`;
 }
 
 export { ICONS, LUCIDE_PATHS };

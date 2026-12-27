@@ -336,12 +336,8 @@ async function bundleJS(assetMap) {
       build.onLoad({ filter: /timeline-storage-client\.js$/ }, async (args) => {
         let raw = await fs.promises.readFile(args.path, 'utf8');
         raw = raw.replace(
-          /const\s+worker\s*=\s*new\s+Worker\(\s*new\s+URL\(['"]\.\/timeline-storage-worker\.js['"]\s*,\s*import\.meta\.url\)\s*,\s*\{\s*type:\s*['"]module['"]\s*\}\s*\);/,
-          () => `const __workerBlobUrl = URL.createObjectURL(new Blob([${JSON.stringify(workerIifeCode)}], { type: 'text/javascript' }));\n    const worker = new Worker(__workerBlobUrl);`
-        );
-        raw = raw.replace(
-          'worker.terminate();',
-          () => 'worker.terminate(); URL.revokeObjectURL(__workerBlobUrl);'
+          /const\s+workerScriptUrl\s*=\s*new\s+URL\(['"]\.\/timeline-storage-worker\.js['"]\s*,\s*import\.meta\.url\);[\s\S]*?: new Worker\(workerScriptUrl,\s*\{\s*type:\s*['"]module['"]\s*\}\s*\);/,
+          () => `let blobWorkerUrl = URL.createObjectURL(new Blob([${JSON.stringify(workerIifeCode)}], { type: 'text/javascript' }));\n    const worker = new Worker(blobWorkerUrl);`
         );
         return { contents: raw, loader: 'js' };
       });
@@ -361,9 +357,9 @@ async function bundleJS(assetMap) {
     entryPoints: [CONFIG.entryJs],
     bundle: true,
     format: 'iife',
+    minify: true,
     target: 'es2022',
     charset: 'utf8',
-    keepNames: true,
     define: { 'import.meta.url': 'window.location.href' },
     loader: { '.css': 'text' },
     logOverride: { 'duplicate-object-key': 'silent' },

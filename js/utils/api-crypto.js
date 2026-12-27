@@ -4,6 +4,8 @@
  * 加密密钥来自浏览器指纹（不完美但比明文好——真正的安全由后端代理认证保证）
  */
 
+import { isTavernRuntime } from '../core/runtime-platform.js';
+
 const STORAGE_KEY = 'naruto_api_config';
 const ENC_PREFIX = 'aes1:';
 
@@ -81,8 +83,8 @@ export async function saveApiConfigSecure(config) {
       apiKey: await encryptApiKey(secure.narrativeReview.apiKey)
     };
   }
-  // HTTP 后端默认走同源代理；酒馆使用 iframe 桥接。
-  secure.useProxy = secure.backend !== 'tavern';
+  // HTTP 后端在正式站走同源代理；酒馆 iframe 内不存在项目服务端代理，必须直连。
+  secure.useProxy = secure.backend !== 'tavern' && !isTavernRuntime();
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(secure));
   } catch (e) {
@@ -111,7 +113,7 @@ export async function loadApiConfigSecure() {
       };
     }
     // Ensure the saved transport matches the backend (migration from old configs).
-    if (config.backend === 'tavern') {
+    if (config.backend === 'tavern' || isTavernRuntime()) {
       config.useProxy = false;
     } else if (config.apiKey && config.useProxy !== false) {
       config.useProxy = true;

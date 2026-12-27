@@ -18,6 +18,7 @@ import { withTimelineTransaction } from './idb-transaction.js';
 import { listingTimelineNode } from './timeline-node-codec.js';
 import { PAYLOAD_CHUNK_STORE, putPayloadChunks } from './timeline-payload-chunks.js';
 import { normalizeHistoryViewTurns, DEFAULT_HISTORY_VIEW_TURNS } from './timeline-preferences.js';
+import { isTavernRuntime } from './runtime-platform.js';
 const STORE_NODES = 'timeline_nodes';
 const STORE_BRANCHES = 'timeline_branches';
 const STORE_META = 'timeline_meta';
@@ -1464,8 +1465,8 @@ class StateManager {
     const persistedConfig = { ...config };
     delete persistedConfig.futurePlanner;
 
-    // HTTP 后端强制走同源代理；酒馆通过 iframe 桥接，不能误送进 HTTP 代理。
-    persistedConfig.useProxy = persistedConfig.backend !== 'tavern';
+    // HTTP 后端在正式站走同源代理；酒馆环境通过桥接或直连，不能送进不存在的同源 HTTP 代理。
+    persistedConfig.useProxy = persistedConfig.backend !== 'tavern' && !isTavernRuntime();
     
     // Update in-memory cache with plain config
     this._apiConfigCache = { ...persistedConfig };
@@ -1487,7 +1488,7 @@ class StateManager {
         variableUpdater: persistedConfig.variableUpdater,
         narrativeReview: persistedConfig.narrativeReview,
         aiCallPolicy: persistedConfig.aiCallPolicy,
-        useProxy: persistedConfig.backend !== 'tavern',
+        useProxy: persistedConfig.backend !== 'tavern' && !isTavernRuntime(),
       };
       this._handleLocalStorageSet('naruto_api_config', JSON.stringify(safeConfig));
     }
@@ -1502,8 +1503,8 @@ class StateManager {
       const parsed = JSON.parse(local);
       if (!parsed || typeof parsed !== 'object') return null;
       delete parsed.futurePlanner;
-      // 老配置迁移：HTTP 后端强制走代理，酒馆始终走 iframe 桥接。
-      if (parsed.backend === 'tavern') {
+      // 老配置迁移：HTTP 后端在正式站走代理，酒馆环境始终关闭同源 HTTP 代理。
+      if (parsed.backend === 'tavern' || isTavernRuntime()) {
         parsed.useProxy = false;
       } else if (parsed.apiKey && parsed.useProxy !== false) {
         parsed.useProxy = true;
